@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>Heart Fusion</title>
-<script src='//libtl.com/sdk.js' data-zone='11871542' data-sdk='show_11871542'></script>
+<script src='//libtl.com/sdk.js' data-zone='12543832' data-sdk='show_12543832'></script>
 <style>
 :root{
   --burgundy:#210D17;--maroon:#2D101D;--gold:#E8B85C;--champagne:#F5D28A;
@@ -379,7 +379,7 @@ h1{text-align:center;font-family:var(--serif);font-size:29px;letter-spacing:.6px
 <div class="input-group"><label>Password</label><div class="input-box"><span class="icon">♢</span><input type="password" id="signupPassword" placeholder="Create a password" required><button type="button" class="show-password" onclick="togglePassword('signupPassword',this)">👁</button></div></div>
 <div class="input-group"><label>Confirm Password</label><div class="input-box"><span class="icon">♢</span><input type="password" id="signupConfirm" placeholder="Confirm password" required><button type="button" class="show-password" onclick="togglePassword('signupConfirm',this)">👁</button></div></div>
 
-<div class="input-group"><label>Referral Code (Required)</label><div class="input-box"><span class="icon">🎁</span><input type="text" id="signupInviterCode" placeholder="Enter referral code or ADMIN" required oninput="checkInviterCode()"></div><div class="inviter-result" id="inviterResult"></div><div class="inviter-error" id="inviterError"></div></div>
+<div class="input-group"><label>Referral Code (Optional)</label><div class="input-box"><span class="icon">🎁</span><input type="text" id="signupInviterCode" placeholder="Enter referral code (optional)" oninput="checkInviterCode()"></div><div class="inviter-result" id="inviterResult"></div><div class="inviter-error" id="inviterError"></div></div>
 <div class="input-group"><label>Activation Code (Required)</label><div class="input-box"><span class="icon">🔑</span><input type="text" id="signupActivationCode" placeholder="Enter activation code" required oninput="checkActivationCode()"></div><div class="act-result" id="actResult"></div><div class="act-error" id="actError"></div></div>
 
 <button type="submit" class="main-btn" id="signupSubmitBtn">SIGN UP →</button>
@@ -409,10 +409,8 @@ h1{text-align:center;font-family:var(--serif);font-size:29px;letter-spacing:.6px
 
 <div id="dashStatusBanner" style="display:none;margin-bottom:20px;padding:16px;border-radius:16px;background:rgba(220,60,80,.12);border:1px solid rgba(220,60,80,.4);color:#FF9BA8;font-size:13px;line-height:1.6;"></div>
 
-<!-- BANNER FROM ADMIN UPDATES -->
 <div class="banner-wrap" id="bannerWrap"></div>
 
-<!-- ONE UNIFIED CARD -->
 <div class="balance-card" id="balanceCard">
   <div class="balance-split">
     <div class="left-panel" id="leftPanel">
@@ -473,7 +471,6 @@ h1{text-align:center;font-family:var(--serif);font-size:29px;letter-spacing:.6px
   </div>
 </div>
 
-<!-- DRB BOX -->
 <div class="balance-card" id="drbCard" style="margin-bottom:20px;">
   <div class="balance-split">
     <div class="left-panel" style="padding:6px 4px;">
@@ -520,7 +517,6 @@ h1{text-align:center;font-family:var(--serif);font-size:29px;letter-spacing:.6px
 <div class="dashboard-box" onclick="showFocus('historyFocus')"><div class="box-icon">📜</div><h3>History</h3><p>View your transaction history.</p></div>
 </div>
 
-<!-- DRB PAGE -->
 <div class="focus-page" id="drbPageFocus">
 <div class="focus-card">
 <h2>💎 DRB Page</h2>
@@ -548,7 +544,6 @@ h1{text-align:center;font-family:var(--serif);font-size:29px;letter-spacing:.6px
 </div>
 </div>
 
-<!-- GAMES -->
 <div class="focus-page" id="gamesFocus">
 <div class="focus-card">
 <h2>🎮 Games</h2><p>Select a game to play and earn points!</p>
@@ -557,7 +552,6 @@ h1{text-align:center;font-family:var(--serif);font-size:29px;letter-spacing:.6px
 </div>
 </div>
 
-<!-- HISTORY -->
 <div class="focus-page" id="historyFocus">
 <div class="focus-card">
 <h2>📜 History</h2>
@@ -569,7 +563,6 @@ h1{text-align:center;font-family:var(--serif);font-size:29px;letter-spacing:.6px
 </div>
 </div>
 
-<!-- WITHDRAW PAGE -->
 <div class="focus-page" id="cashoutFocus">
 <div class="focus-card">
 <h2>💰 Withdraw</h2>
@@ -603,10 +596,8 @@ h1{text-align:center;font-family:var(--serif);font-size:29px;letter-spacing:.6px
 </div>
 </div>
 
-<!-- CASHOUT RECEIPT -->
 <div class="focus-page" id="cashoutReceiptFocus"><div class="focus-card"><div class="receipt" id="cashoutReceipt"></div><div class="info-box">Your cashout request is now <strong>Pending</strong>.<br><strong>Processing: 1 to 10 hours</strong></div><button class="back-btn" onclick="backDashboard()">← Back to Dashboard</button></div></div>
 
-<!-- CONVERT PAGE -->
 <div class="focus-page" id="convertFocus">
 <div class="focus-card">
 <h2>🔁 Convert Points</h2>
@@ -625,10 +616,8 @@ h1{text-align:center;font-family:var(--serif);font-size:29px;letter-spacing:.6px
 </div>
 </div>
 
-<!-- CONVERT RECEIPT -->
 <div class="focus-page" id="convertReceiptFocus"><div class="focus-card"><div class="receipt" id="convertReceipt"></div><div class="info-box success-box">Points converted to your Account Balance.</div><button class="back-btn" onclick="backDashboard()">← Back to Dashboard</button></div></div>
 
-<!-- GAME PLAY -->
 <div class="focus-page" id="gamePlayFocus">
 <div class="focus-card game-card">
 <button class="back-btn" style="margin-top:0;margin-bottom:16px;" onclick="backToGamesList()">← Back to Games</button>
@@ -654,7 +643,6 @@ h1{text-align:center;font-family:var(--serif);font-size:29px;letter-spacing:.6px
 </header>
 <div class="admin-content">
 
-<!-- DASHBOARD -->
 <div class="admin-view active" id="adminViewDashboard">
 <div class="stat-chart-grid">
   <div class="chart-card">
@@ -679,7 +667,6 @@ h1{text-align:center;font-family:var(--serif);font-size:29px;letter-spacing:.6px
 </div>
 </div>
 
-<!-- USERS -->
 <div class="admin-view" id="adminViewUsers">
 <div class="admin-sub-tabs">
 <button class="active" onclick="showAdminSubTab('adminViewUsers','adminUsersTab',this)">👥 All Users</button>
@@ -689,7 +676,6 @@ h1{text-align:center;font-family:var(--serif);font-size:29px;letter-spacing:.6px
 <div id="adminViolationsTab" data-subtab style="display:none;"><div id="adminViolationsList"></div></div>
 </div>
 
-<!-- TRANSACT -->
 <div class="admin-view" id="adminViewTransact">
 <div class="admin-sub-tabs">
 <button class="active" onclick="showAdminSubTab('adminViewTransact','adminCashoutsTab',this)">💰 Cashouts <span class="admin-sub-tab-badge" id="badgeAdminCashouts"></span></button>
@@ -701,7 +687,6 @@ h1{text-align:center;font-family:var(--serif);font-size:29px;letter-spacing:.6px
 <div id="adminPayoutsTab" data-subtab style="display:none;"><div id="adminPayoutsList"></div></div>
 </div>
 
-<!-- SETTINGS -->
 <div class="admin-view" id="adminViewSettings">
 <div class="admin-sub-tabs">
 <button class="active" onclick="showAdminSubTab('adminViewSettings','adminSiteControlTab',this)">🛑 Site Control</button>
@@ -851,12 +836,9 @@ h1{text-align:center;font-family:var(--serif);font-size:29px;letter-spacing:.6px
 
 <script>
 /* ============================================================
-   HEART FUSION — APPLICATION LOGIC (FIXED FULL)
-   New features:
-   - Payout methods toggle (GCash/Maya/PayPal) in Site Control
-   - Default Referral Code (ADMIN) in System
-   - Device registration lock (one device = one account)
-   - Admin user cards show membership date/time + device name
+   HEART FUSION — APPLICATION LOGIC
+   - Optional Referral Code
+   - NEW Monetag Ads (show_12543832 — Promise-based)
    ============================================================ */
 
 const memoryStore = {};
@@ -933,13 +915,12 @@ function cleanupOnline(){
 function getOnlineCount(){ return Object.keys(cleanupOnline()).length; }
 
 /* ============================================================
-   DEVICE FINGERPRINT (para sa one-device-one-account lock)
+   DEVICE FINGERPRINT
    ============================================================ */
 function getDeviceFingerprint(){
   try {
     let fp = S.get('deviceFingerprint', null);
     if(fp) return fp;
-    /* Gumawa ng unique ID base sa UA + screen + timezone + random */
     const ua = navigator.userAgent || '';
     const scr = (screen.width || 0) + 'x' + (screen.height || 0);
     const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
@@ -1005,7 +986,7 @@ function saveRulesForUser(userId, r){
 }
 
 /* ============================================================
-   PAYOUT METHODS (GCash, Maya, PayPal)
+   PAYOUT METHODS
    ============================================================ */
 function getPayoutMethods(){
   return S.get('payoutMethods', {
@@ -1017,7 +998,7 @@ function getPayoutMethods(){
 function savePayoutMethods(p){ S.set('payoutMethods', p); }
 
 /* ============================================================
-   DEFAULT REFERRAL CODE (System)
+   DEFAULT REFERRAL CODE
    ============================================================ */
 function getDefaultReferral(){
   return S.get('defaultReferral', {
@@ -1030,31 +1011,24 @@ function saveDefaultReferral(r){ S.set('defaultReferral', r); }
 function resolveReferralCode(input){
   const c = String(input || '').trim().toUpperCase();
   if(!c) return { ok: false, msg: 'Please enter a referral code.' };
-
-  /* Check normal user invite codes first */
   const user = getUsers().find(u => String(u.inviteCode || '').toUpperCase() === c);
   if(user) return { ok: true, inviter: user, isDefault: false };
-
-  /* Check default referral code */
   const dr = getDefaultReferral();
   if(dr.code && c === String(dr.code).toUpperCase()){
-    /* Resolve admin as inviter */
     let admin = null;
     if(dr.adminUserId){
       admin = findUser(x => x.id === dr.adminUserId);
     }
     if(!admin){
-      /* Fallback: first user in system na may username 'admin' */
       admin = findUser(x => String(x.username || '').toLowerCase() === 'admin');
     }
     return { ok: true, inviter: admin, isDefault: true };
   }
-
   return { ok: false, msg: 'Invalid referral code.' };
 }
 
 /* ============================================================
-   ACTIVATION CODES — NO EXPIRY, ONE-TIME USE ONLY
+   ACTIVATION CODES
    ============================================================ */
 function getActiveCodes(){ return S.get('activationCodesActive', []); }
 function saveActiveCodes(list){ S.set('activationCodesActive', Array.isArray(list) ? list : []); }
@@ -1208,6 +1182,9 @@ function showMaintenanceBanner(target){
   el.innerHTML = '<strong>🛠️ Site Maintenance</strong><br>' + esc(mc.message || 'We are currently performing scheduled maintenance.');
 }
 
+/* ============================================================
+   SIGNUP (REFERRAL OPTIONAL)
+   ============================================================ */
 function handleSignup(e){
   if(e && e.preventDefault) e.preventDefault();
   try {
@@ -1220,10 +1197,8 @@ function handleSignup(e){
     if(!name || !un || !em || !pw){ notify('Missing fields', 'Please fill in all required fields.'); return false; }
     if(pw !== cp){ notify('Password mismatch', 'The passwords do not match.'); return false; }
     if(pw.length < 4){ notify('Weak password', 'Password must be at least 4 characters.'); return false; }
-    if(!inv){ notify('Referral required', 'Please enter a valid referral code.'); return false; }
     if(!act){ notify('Activation required', 'Please enter a valid activation code.'); return false; }
 
-    /* ===== DEVICE LOCK ===== */
     const fp = getDeviceFingerprint();
     if(isDeviceRegistered(fp)){
       notify('Device already registered', 'This phone/device is already registered. Each device can only have one account.');
@@ -1234,32 +1209,35 @@ function handleSignup(e){
     if(users.some(u => u.email === em)){ notify('Email taken', 'This email is already registered.'); return false; }
     if(users.some(u => String(u.username).toLowerCase() === un.toLowerCase())){ notify('Username taken', 'That username is already in use.'); return false; }
 
-    /* Resolve referral (normal user OR default admin code) */
-    const r = resolveReferralCode(inv);
-    if(!r.ok){ notify('Invalid referral', r.msg); return false; }
-    const inviter = r.inviter;
-    if(!inviter){ notify('Invalid referral', 'Referral cannot be resolved.'); return false; }
+    let inviter = null;
+    if(inv){
+      const r = resolveReferralCode(inv);
+      if(!r.ok){ notify('Invalid referral', r.msg); return false; }
+      inviter = r.inviter;
+      if(!inviter){ notify('Invalid referral', 'Referral cannot be resolved.'); return false; }
 
-    const inviterRules = getRulesForUser(inviter.id);
-    if(inviterRules.inviteDailyLimit > 0){
-      const today = new Date().toDateString();
-      const todayInvites = users.filter(u => u.invitedBy === inviter.id && new Date(u.registeredOn).toDateString() === today).length;
-      if(todayInvites >= inviterRules.inviteDailyLimit){
-        notify('Invite limit', inviter.username + ' has reached the daily invite limit.');
-        return false;
+      const inviterRules = getRulesForUser(inviter.id);
+      if(inviterRules.inviteDailyLimit > 0){
+        const today = new Date().toDateString();
+        const todayInvites = users.filter(u => u.invitedBy === inviter.id && new Date(u.registeredOn).toDateString() === today).length;
+        if(todayInvites >= inviterRules.inviteDailyLimit){
+          notify('Invite limit', inviter.username + ' has reached the daily invite limit.');
+          return false;
+        }
       }
     }
 
     const actCheck = validateActivationCode(act);
     if(!actCheck.ok){ notify('Invalid activation', actCheck.msg); return false; }
 
-    const userRules = getRulesForUser(inviter.id);
+    const userRules = inviter ? getRulesForUser(inviter.id) : getAllRules();
     const user = {
       id: uid('HF'), name, username: un, email: em, password: pw,
       balance: 0, drbBalance: 0, drbPoints: 0, pureTaskBalance: 0,
-      points: userRules.inviteeReward,
+      points: inviter ? userRules.inviteeReward : 0,
       inviteCode: uid('ER'), activationCode: act,
-      invitedBy: inviter.id, invitedByName: inviter.username,
+      invitedBy: inviter ? inviter.id : null,
+      invitedByName: inviter ? inviter.username : 'Direct Sign-up',
       totalTransferred: 0, totalCashedOut: 0, inviteIncome: 0,
       totalInvites: 0, unusedInvites: 0,
       registeredOn: nowISO(),
@@ -1272,10 +1250,12 @@ function handleSignup(e){
     };
     users.push(user);
 
-    inviter.drbPoints = round((inviter.drbPoints || 0) + userRules.inviterReward);
-    inviter.totalInvites = (inviter.totalInvites || 0) + 1;
-    inviter.unusedInvites = (inviter.unusedInvites || 0) + 1;
-    inviter.inviteIncome = round((inviter.inviteIncome || 0) + 0.005);
+    if(inviter){
+      inviter.drbPoints = round((inviter.drbPoints || 0) + userRules.inviterReward);
+      inviter.totalInvites = (inviter.totalInvites || 0) + 1;
+      inviter.unusedInvites = (inviter.unusedInvites || 0) + 1;
+      inviter.inviteIncome = round((inviter.inviteIncome || 0) + 0.005);
+    }
 
     saveUsers(users);
     consumeActivationCode(act, un);
@@ -1283,7 +1263,11 @@ function handleSignup(e){
     currentUser = user;
     S.set('session', user.id);
     markOnline();
-    notify('Welcome!', 'Your account has been created successfully. +' + userRules.inviteeReward + ' pts bonus!');
+    if(inviter){
+      notify('Welcome!', 'Your account has been created successfully. +' + userRules.inviteeReward + ' pts bonus!');
+    } else {
+      notify('Welcome!', 'Your account has been created successfully.');
+    }
     enterDashboard();
     return false;
   } catch(err){ console.error('Signup error:', err); notify('Error', 'Something went wrong during signup.'); return false; }
@@ -1603,9 +1587,9 @@ function checkUpdatePopup(){
     parts.push('<div style="padding:12px;border-radius:11px;background:rgba(232,184,92,.08);border:1px solid var(--line-soft);font-size:13px;line-height:1.6;color:rgba(255,245,232,.85);margin-bottom:10px;">' + esc(upd.message) + '</div>');
   }
   if(upd.hasPointsChange){
-  const sign = upd.pointsChange > 0 ? '+' : '';
-  parts.push('<div class="receipt-row"><span class="receipt-label">Points Change</span><span class="receipt-value">' + sign + fmtPts(upd.pointsChange) + ' pts</span></div>');
-}
+    const sign = upd.pointsChange > 0 ? '+' : '';
+    parts.push('<div class="receipt-row"><span class="receipt-label">Points Change</span><span class="receipt-value">' + sign + fmtPts(upd.pointsChange) + ' pts</span></div>');
+  }
   if(upd.link){
     parts.push('<div class="receipt-row"><span class="receipt-label">Link</span><span class="receipt-value"><a href="' + esc(upd.link) + '" target="_blank" style="color:var(--gold);">' + esc(upd.link) + '</a></span></div>');
   }
@@ -1804,7 +1788,7 @@ function handleConvert(e){
 }
 
 /* ============================================================
-   WITHDRAW (with Payout Methods Toggle)
+   WITHDRAW
    ============================================================ */
 function isCashoutWindowOpen(){
   const sc = S.get('siteControl', {});
@@ -1852,7 +1836,6 @@ function renderCashout(){
   const ce = $('cashoutEmail'); if(ce) ce.value = currentUser.email;
   const btn = $('cashoutButton'); if(btn) btn.disabled = !open;
 
-  /* Update payout method dropdown based on enabled + hasBalance */
   const modeSel = $('payoutMode');
   if(modeSel){
     const methods = getAvailablePayoutMethods();
@@ -1950,14 +1933,12 @@ function handleCashout(e){
   if(!mode){ notify('Select method', 'Please choose a payout method.'); return false; }
   if(!number){ notify('Missing details', 'Please enter your payout number/email.'); return false; }
 
-  /* Check payout method enabled + hasBalance */
   const pm = getPayoutMethods();
   if(!pm[mode] || !pm[mode].enabled || !pm[mode].hasBalance){
     notify('Method unavailable', mode + ' is currently unavailable.');
     return false;
   }
 
-  /* Invites requirement (Account Balance only) */
   const inviteReq = { 1:0, 3:3, 5:5 }[amt] || 0;
   let invitesToUse = 0;
   if(src === 'account' && inviteReq > 0){
@@ -1969,7 +1950,6 @@ function handleCashout(e){
     invitesToUse = inviteReq;
   }
 
-  /* Balance check */
   if(src === 'drb'){
     const needPts = amt * rules.conversionRate;
     if(needPts > (currentUser.drbPoints || 0)){ notify('Insufficient DRB', 'Not enough DRB Points for this withdraw.'); return false; }
@@ -1977,7 +1957,6 @@ function handleCashout(e){
     if(amt > (currentUser.pureTaskBalance || 0)){ notify('Insufficient balance', 'Not enough Account Balance for this withdraw.'); return false; }
   }
 
-  /* Daily limit per source */
   const cashouts = S.get('cashouts', []);
   const today = new Date().toDateString();
   const todayCount = cashouts.filter(c => c.userId === currentUser.id && c.source === src && new Date(c.date).toDateString() === today).length;
@@ -2047,7 +2026,7 @@ function handleCashout(e){
 }
 
 /* ============================================================
-   GAMES — FIXED ADS
+   GAMES + NEW MONETAG ADS (show_12543832)
    ============================================================ */
 const BUILTIN_GAMES = [
   { id:'math', title:'Quick Math', icon:'🧮', desc:'Solve arithmetic problems.', points:10 },
@@ -2243,6 +2222,8 @@ function startNextRoundAfterVerify(){
   const mc = $('multipleChoiceContainer'); if(mc) mc.innerHTML = '';
   startCountdown(secs, () => nextGameQuestion());
 }
+
+/* ---- NEW MONETAG REWARDED INTERSTITIAL ---- */
 function watchGameAd(){
   const g = state.game.current;
   if(!g){ notify('No game', 'Start a game first.'); return; }
@@ -2255,19 +2236,15 @@ function watchGameAd(){
   const wa = $('watchAdButton'); if(wa) wa.disabled = true;
   const as = $('adStatus'); if(as) as.textContent = '📺 Loading ad...';
 
-  if(typeof show_11871542 === 'function'){
+  if(typeof show_12543832 === 'function'){
     try {
-      show_11871542({
-        type: 'reward',
-        onReward: () => { finishGameAdReward(g); },
-        onClose: () => {
-          const ast = $('adStatus'); if(ast) ast.textContent = '❌ Ad closed before reward.';
-          const wa2 = $('watchAdButton'); if(wa2) wa2.disabled = false;
-        },
-        onError: (err) => {
-          console.error('Monetag error:', err);
-          simulateFallbackAd(g);
-        }
+      show_12543832().then(() => {
+        // Reward dito pagkatapos mapanood ang ad
+        finishGameAdReward(g);
+      }).catch((err) => {
+        console.error('Monetag error:', err);
+        const ast = $('adStatus'); if(ast) ast.textContent = '❌ Ad failed to load. Trying fallback...';
+        simulateFallbackAd(g);
       });
     } catch(err){
       console.error('Ad call failed:', err);
@@ -2555,7 +2532,7 @@ function renderAdminDashboardCharts(){
   }
 }
 
-/* ---- USERS (with Membership Date/Time + Device Name) ---- */
+/* ---- USERS ---- */
 function renderAdminUsers(){
   const users = getActiveDashboardUsers().slice().reverse();
   const el = $('adminUsersList'); if(!el) return;
@@ -2995,7 +2972,7 @@ function renderAdminPayoutsStats(){
     '</div></div>';
 }
 
-/* ---- SITE CONTROL (with Payout Methods Toggle) ---- */
+/* ---- SITE CONTROL ---- */
 function getSiteControl(){
   return S.get('siteControl', { maintenance:false, cashoutOverride:true, registrationsOpen:true, adsEnabled:true });
 }
@@ -3022,7 +2999,6 @@ function renderAdminSiteControl(){
         '<div class="admin-switch ' + (on ? 'on' : '') + '" onclick="toggleSiteControl(\'' + c.key + '\')"></div>' +
       '</div>';
     }).join('') +
-    /* Payout Methods */
     '<div class="ac-section-title">💳 Payout Methods</div>' +
     ['GCash','Maya','PayPal'].map(m => {
       const item = pm[m] || { enabled:true, hasBalance:true };
@@ -3198,8 +3174,8 @@ function adminSendUpdate(){
   const target = val('updateTarget') || 'ALL';
   const title = val('updateTitle');
   const message = val('updateMessage');
-  const pointsRaw = val('updatePointsChange');     /* KUNIN AS STRING MUNA */
-  const pointsChange = pointsRaw === '' ? null : Number(pointsRaw);  /* null kung blangko, number kung may laman */
+  const pointsRaw = val('updatePointsChange');
+  const pointsChange = pointsRaw === '' ? null : Number(pointsRaw);
   const link = val('updateLink');
   const expiryRaw = val('updateExpiry');
 
@@ -3218,7 +3194,7 @@ function adminSendUpdate(){
     id: uid('UPD'),
     target, title, message,
     pointsChange: (pointsChange === null ? 0 : pointsChange),
-    hasPointsChange: pointsChange !== null,   /* flag para alam kung may inilagay */
+    hasPointsChange: pointsChange !== null,
     link,
     bannerImage: updateBannerData || null,
     expiresAt,
@@ -3231,13 +3207,12 @@ function adminSendUpdate(){
   updates.push(upd);
   S.set('adminUpdates', updates);
 
-  /* APPLY POINTS CHANGE — kahit 0 */
   if(pointsChange !== null){
     const users = getUsers();
     users.forEach(u => {
       if(target === 'ALL' || u.id === target){
         u.points = round((u.points || 0) + pointsChange);
-        if(u.points < 0) u.points = 0; /* huwag pwedeng negative */
+        if(u.points < 0) u.points = 0;
       }
     });
     saveUsers(users);
@@ -3253,7 +3228,7 @@ function adminSendUpdate(){
   updateBannerData = null;
 
   renderAdminUpdates();
-  renderAdminAll();   /* i-refresh ang lahat ng admin views */
+  renderAdminAll();
   notify('Sent', 'Update sent to ' + (target === 'ALL' ? 'ALL USERS' : 'selected user') + '.');
 }
 function adminDeleteUpdate(id){
@@ -3267,7 +3242,7 @@ function adminDeleteUpdate(id){
   notify('Expired', 'Update marked as EXPIRED. Popup will stop.');
 }
 
-/* ---- SYSTEM SETTINGS (with Default Referral Code) ---- */
+/* ---- SYSTEM SETTINGS ---- */
 function renderAdminSystemSettings(){
   const el = $('adminSystemSettingsList'); if(!el) return;
   const creds = S.get('adminCreds', ADMIN_DEFAULT);
@@ -3284,7 +3259,6 @@ function renderAdminSystemSettings(){
       '<label>💵 Currency Symbol</label><input type="text" id="sysCurrency" value="₱" maxlength="3">' +
       '<button class="admin-publish-btn" onclick="saveSystemSettings()">💾 Save System Settings</button>' +
     '</div>' +
-    /* DEFAULT REFERRAL CODE */
     '<div class="admin-update-form">' +
       '<label>🎁 Default Referral Code</label>' +
       '<p style="font-size:11.5px;color:rgba(255,245,232,.55);margin-bottom:12px;line-height:1.6;">' +
@@ -3297,7 +3271,6 @@ function renderAdminSystemSettings(){
       '<select id="sysDefaultRefAdmin">' + adminOptions + '</select>' +
       '<button class="admin-publish-btn blue" onclick="saveDefaultReferralCode()">💾 Save Default Referral</button>' +
     '</div>' +
-    /* STORAGE */
     '<div class="admin-update-form">' +
       '<label>🧹 Storage</label>' +
       '<div class="admin-user-row"><span>Users</span><strong>' + getUsers().length + '</strong></div>' +
@@ -3467,7 +3440,7 @@ function init(){
   try {
     attachFormHandlers();
     detectDevice();
-    getDeviceFingerprint(); /* ensure fingerprint exists */
+    getDeviceFingerprint();
 
     const ov = $('modalOverlay'); if(ov) ov.addEventListener('click', e => { if(e.target === ov) closeModal(); });
     const uov = $('userInfoModalOverlay'); if(uov) uov.addEventListener('click', e => { if(e.target === uov) closeUserInfo(); });
