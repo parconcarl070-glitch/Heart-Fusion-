@@ -834,27 +834,148 @@ h1{text-align:center;font-family:var(--serif);font-size:29px;letter-spacing:.6px
 </div>
 </div>
 
-<script>
+<script type="module">
 /* ============================================================
-   HEART FUSION — APPLICATION LOGIC
+   HEART FUSION — FIREBASE FIRESTORE MULTI-DEVICE SYNC
+   - Project: heart-fusion (asia-southeast1)
    - Optional Referral Code
    - NEW Monetag Ads (show_12543832 — Promise-based)
    ============================================================ */
 
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import {
+  getFirestore, doc, getDoc, setDoc, updateDoc, deleteDoc,
+  collection, getDocs, onSnapshot, serverTimestamp
+} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+const firebaseConfig = {
+  apiKey: "AIzaSyDygcaIqYDT1z7TkVg8glWmVrU13HzM0Vc",
+  authDomain: "heart-fusion.firebaseapp.com",
+  projectId: "heart-fusion",
+  storageBucket: "heart-fusion.firebasestorage.app",
+  messagingSenderId: "423609096574",
+  appId: "1:423609096574:web:6f121150787188abae7b2f",
+  measurementId: "G-FKKGPVWCRB"
+};
+
+const fbApp = initializeApp(firebaseConfig);
+const db = getFirestore(fbApp);
+const COL = 'hf_data';
+
+/* ============================================================
+   CLOUD CACHE + FIRESTORE SYNC (Multi-device)
+   ============================================================ */
 const memoryStore = {};
+let cloudCache = {
+  users: [],
+  cashouts: [],
+  gameHistory: [],
+  convertLog: [],
+  drbActivity: [],
+  activationCodesActive: [],
+  activationCodesUsed: [],
+  customGames: [],
+  adminUpdates: [],
+  siteControl: { maintenance:false, cashoutOverride:true, registrationsOpen:true, adsEnabled:true },
+  maintenanceConfig: { message:'We are currently performing scheduled maintenance. Please try again later.' },
+  payoutMethods: { GCash:{enabled:true,hasBalance:true}, Maya:{enabled:true,hasBalance:true}, PayPal:{enabled:true,hasBalance:true} },
+  defaultReferral: { code:'ADMIN', adminUserId:null },
+  siteRules: {
+    adsEnabled:true, adsPerDay:0, pointsPerCorrect:10, inviterReward:50, inviteeReward:25,
+    inviteDailyLimit:0, cashoutDailyLimit:1, conversionRate:1000, convertMin:1000,
+    convertMax:10000, drbLess:5, pureTaskLess:10, questionIntervalSec:10
+  },
+  siteRulesPerUser: {},
+  adminCreds: { email:'admin@heartfusion.com', password:'admin123' },
+  onlineUsers: {},
+  transfers: [],
+  lastCodeBatch: { bucket:-1, count:0 }
+};
+let cloudReady = false;
+
+/* Unified Storage Wrapper — reads from Firestore cache (in-memory) */
 const S = {
   get(k, d){
+    if(k in cloudCache){
+      const v = cloudCache[k];
+      if(v === null || v === undefined) return d;
+      return v;
+    }
     try {
       const raw = localStorage.getItem('hf_' + k);
-      if(raw === null) return d;
-      return JSON.parse(raw);
+      return raw === null ? d : JSON.parse(raw);
     } catch(e){ return (k in memoryStore) ? memoryStore[k] : d; }
   },
   set(k, v){
-    try { localStorage.setItem('hf_' + k, JSON.stringify(v)); }
-    catch(e){ memoryStore[k] = v; }
+    cloudCache[k] = v;
+    memoryStore[k] = v;
+    try { localStorage.setItem('hf_' + k, JSON.stringify(v)); } catch(e){}
+    // Async save to Firestore
+    saveToCloud(k, v);
   }
 };
+
+async function saveToCloud(key, value){
+  try {
+    await setDoc(doc(db, COL, key), { value, updatedAt: Date.now() }, { merge: true });
+  } catch(e){
+    console.error('Cloud save error (' + key + '):', e);
+  }
+}
+
+async function loadAllFromCloud(){
+  try {
+    const snap = await getDocs(collection(db, COL));
+    let count = 0;
+    snap.forEach(d => {
+      const data = d.data();
+      if(data && 'value' in data){
+        cloudCache[d.id] = data.value;
+        memoryStore[d.id] = data.value;
+        count++;
+      }
+    });
+    // Initialize missing keys
+    for(const k of Object.keys(cloudCache)){
+      if(!snap.docs.find(d => d.id === k)){
+        // If users array is empty and key doesn't exist yet, seed nothing
+        if(k === 'users') continue;
+      }
+    }
+    cloudReady = true;
+    console.log('Cloud loaded:', count, 'documents');
+  } catch(e){
+    console.error('Cloud load error:', e);
+    cloudReady = true;
+  }
+}
+
+async function initCloudDefaults(){
+  try {
+    // Check if default referral exists; if not, set ADMIN
+    const refDoc = await getDoc(doc(db, COL, 'defaultReferral'));
+    if(!refDoc.exists()){
+      cloudCache.defaultReferral = { code:'ADMIN', adminUserId:null };
+      await setDoc(doc(db, COL, 'defaultReferral'), { value: cloudCache.defaultReferral, updatedAt: Date.now() });
+    }
+    // Check siteRules
+    const rulesDoc = await getDoc(doc(db, COL, 'siteRules'));
+    if(!rulesDoc.exists()){
+      await setDoc(doc(db, COL, 'siteRules'), { value: cloudCache.siteRules, updatedAt: Date.now() });
+    }
+    // Check adminCreds
+    const credsDoc = await getDoc(doc(db, COL, 'adminCreds'));
+    if(!credsDoc.exists()){
+      await setDoc(doc(db, COL, 'adminCreds'), { value: cloudCache.adminCreds, updatedAt: Date.now() });
+    }
+  } catch(e){
+    console.error('Cloud init defaults error:', e);
+  }
+}
+
+/* ============================================================
+   HELPERS
+   ============================================================ */
 const $ = id => document.getElementById(id);
 const val = id => { const el = $(id); return el ? String(el.value || '').trim() : ''; };
 const round = n => Math.round((Number(n) + Number.EPSILON) * 1e6) / 1e6;
@@ -904,7 +1025,7 @@ function markOnline(){
 function cleanupOnline(){
   const online = S.get('onlineUsers', {});
   const now = Date.now();
-  const cutoff = 60 * 1000;
+  const cutoff = 90 * 1000;
   let changed = false;
   Object.keys(online).forEach(k => {
     if(now - online[k] > cutoff){ delete online[k]; changed = true; }
@@ -919,7 +1040,7 @@ function getOnlineCount(){ return Object.keys(cleanupOnline()).length; }
    ============================================================ */
 function getDeviceFingerprint(){
   try {
-    let fp = S.get('deviceFingerprint', null);
+    let fp = localStorage.getItem('hf_deviceFingerprint');
     if(fp) return fp;
     const ua = navigator.userAgent || '';
     const scr = (screen.width || 0) + 'x' + (screen.height || 0);
@@ -927,11 +1048,9 @@ function getDeviceFingerprint(){
     const lang = navigator.language || 'en';
     const seed = ua + '|' + scr + '|' + tz + '|' + lang + '|' + Math.random().toString(36).slice(2);
     fp = 'DEV-' + btoa(unescape(encodeURIComponent(seed))).replace(/[^A-Za-z0-9]/g,'').slice(0, 24).toUpperCase();
-    S.set('deviceFingerprint', fp);
+    localStorage.setItem('hf_deviceFingerprint', fp);
     return fp;
-  } catch(e){
-    return 'DEV-FALLBACK';
-  }
+  } catch(e){ return 'DEV-FALLBACK'; }
 }
 function getDeviceName(){
   const ua = navigator.userAgent || '';
@@ -952,23 +1071,9 @@ function isDeviceRegistered(fp){
 }
 
 /* ============================================================
-   LIMITS & RULES
+   RULES
    ============================================================ */
-const DEFAULT_RULES = {
-  adsEnabled: true,
-  adsPerDay: 0,
-  pointsPerCorrect: 10,
-  inviterReward: 50,
-  inviteeReward: 25,
-  inviteDailyLimit: 0,
-  cashoutDailyLimit: 1,
-  conversionRate: 1000,
-  convertMin: 1000,
-  convertMax: 10000,
-  drbLess: 5,
-  pureTaskLess: 10,
-  questionIntervalSec: 10
-};
+const DEFAULT_RULES = cloudCache.siteRules;
 function getAllRules(){ return S.get('siteRules', DEFAULT_RULES); }
 function getRulesForUser(userId){
   const globalR = getAllRules();
@@ -986,109 +1091,79 @@ function saveRulesForUser(userId, r){
 }
 
 /* ============================================================
-   PAYOUT METHODS
+   PAYOUT METHODS & DEFAULT REFERRAL
    ============================================================ */
 function getPayoutMethods(){
-  return S.get('payoutMethods', {
-    GCash: { enabled: true, hasBalance: true },
-    Maya: { enabled: true, hasBalance: true },
-    PayPal: { enabled: true, hasBalance: true }
-  });
+  return S.get('payoutMethods', { GCash:{enabled:true,hasBalance:true}, Maya:{enabled:true,hasBalance:true}, PayPal:{enabled:true,hasBalance:true} });
 }
 function savePayoutMethods(p){ S.set('payoutMethods', p); }
-
-/* ============================================================
-   DEFAULT REFERRAL CODE
-   ============================================================ */
-function getDefaultReferral(){
-  return S.get('defaultReferral', {
-    code: 'ADMIN',
-    adminUserId: null
-  });
-}
+function getDefaultReferral(){ return S.get('defaultReferral', { code:'ADMIN', adminUserId:null }); }
 function saveDefaultReferral(r){ S.set('defaultReferral', r); }
 
 function resolveReferralCode(input){
   const c = String(input || '').trim().toUpperCase();
-  if(!c) return { ok: false, msg: 'Please enter a referral code.' };
+  if(!c) return { ok:false, msg:'Please enter a referral code.' };
   const user = getUsers().find(u => String(u.inviteCode || '').toUpperCase() === c);
-  if(user) return { ok: true, inviter: user, isDefault: false };
+  if(user) return { ok:true, inviter:user, isDefault:false };
   const dr = getDefaultReferral();
   if(dr.code && c === String(dr.code).toUpperCase()){
     let admin = null;
-    if(dr.adminUserId){
-      admin = findUser(x => x.id === dr.adminUserId);
-    }
-    if(!admin){
-      admin = findUser(x => String(x.username || '').toLowerCase() === 'admin');
-    }
-    return { ok: true, inviter: admin, isDefault: true };
+    if(dr.adminUserId) admin = findUser(x => x.id === dr.adminUserId);
+    if(!admin) admin = findUser(x => String(x.username || '').toLowerCase() === 'admin');
+    return { ok:true, inviter:admin, isDefault:true };
   }
-  return { ok: false, msg: 'Invalid referral code.' };
+  return { ok:false, msg:'Invalid referral code.' };
 }
 
 /* ============================================================
-   ACTIVATION CODES
+   ACTIVATION CODES (Shared across all devices via Firestore)
    ============================================================ */
 function getActiveCodes(){ return S.get('activationCodesActive', []); }
 function saveActiveCodes(list){ S.set('activationCodesActive', Array.isArray(list) ? list : []); }
 function getUsedCodes(){ return S.get('activationCodesUsed', []); }
 function saveUsedCodes(list){ S.set('activationCodesUsed', Array.isArray(list) ? list : []); }
-
-function generateRandomCode(){
-  return 'HF-' + Math.random().toString(36).slice(2, 10).toUpperCase();
-}
+function generateRandomCode(){ return 'HF-' + Math.random().toString(36).slice(2, 10).toUpperCase(); }
 
 function adminGenerateBatchCodes(){
   const now = Date.now();
   const hourBucket = Math.floor(now / 3600000);
-  let batch = S.get('lastCodeBatch', { bucket: -1, count: 0 });
-  if(batch.bucket !== hourBucket){ batch = { bucket: hourBucket, count: 0 }; }
-
+  let batch = S.get('lastCodeBatch', { bucket:-1, count:0 });
+  if(batch.bucket !== hourBucket) batch = { bucket:hourBucket, count:0 };
   const maxPerHour = 20;
-  if(batch.count >= maxPerHour){
-    notify('Limit reached', 'Maximum ' + maxPerHour + ' codes per hour reached. Try again next hour.');
-    return;
-  }
-
-  const remaining = maxPerHour - batch.count;
-  const toGenerate = Math.min(10, remaining);
-
+  if(batch.count >= maxPerHour){ notify('Limit reached', 'Max ' + maxPerHour + ' codes per hour reached.'); return; }
+  const toGenerate = Math.min(10, maxPerHour - batch.count);
   const active = getActiveCodes();
   for(let i = 0; i < toGenerate; i++){
-    active.push({ code: generateRandomCode(), createdAt: now, expiresAt: null, source: 'admin-batch' });
+    active.push({ code:generateRandomCode(), createdAt:now, expiresAt:null, source:'admin-batch' });
   }
   saveActiveCodes(active);
   batch.count += toGenerate;
   S.set('lastCodeBatch', batch);
   renderAdminCodes();
-  notify('Generated', toGenerate + ' activation codes created (one-time use, no expiry).');
+  notify('Generated', toGenerate + ' activation codes created (shared sa lahat ng device).');
 }
 
 function adminAddCustomCode(){
-  const input = $('acCustomCodeInput');
-  if(!input) return;
+  const input = $('acCustomCodeInput'); if(!input) return;
   const code = input.value.trim();
-  if(!code){ notify('Missing code', 'Please enter a custom activation code.'); return; }
-  if(code.length < 6){ notify('Too short', 'Activation code must be at least 6 characters.'); return; }
+  if(!code){ notify('Missing code', 'Enter a custom activation code.'); return; }
+  if(code.length < 6){ notify('Too short', 'At least 6 characters.'); return; }
   const active = getActiveCodes();
-  if(active.some(c => c.code.toUpperCase() === code.toUpperCase())){
-    notify('Duplicate', 'That activation code already exists.'); return;
-  }
-  active.push({ code, createdAt: Date.now(), expiresAt: null, source: 'custom' });
+  if(active.some(c => c.code.toUpperCase() === code.toUpperCase())){ notify('Duplicate', 'Code already exists.'); return; }
+  active.push({ code, createdAt:Date.now(), expiresAt:null, source:'custom' });
   saveActiveCodes(active);
   input.value = '';
   renderAdminCodes();
-  notify('Custom Code Added', 'Code "' + code + '" is now active (one-time use).');
+  notify('Custom Code Added', '"' + code + '" is now active sa lahat ng device.');
 }
 
 function validateActivationCode(code){
   const c = String(code || '').trim().toUpperCase();
-  if(!c) return { ok: false, msg: 'Please enter an activation code.' };
+  if(!c) return { ok:false, msg:'Enter an activation code.' };
   const active = getActiveCodes();
   const found = active.find(x => x.code.toUpperCase() === c);
-  if(!found) return { ok: false, msg: 'Activation code is invalid or already used.' };
-  return { ok: true, item: found };
+  if(!found) return { ok:false, msg:'Activation code is invalid or already used.' };
+  return { ok:true, item:found };
 }
 
 function consumeActivationCode(code, usedBy){
@@ -1100,7 +1175,7 @@ function consumeActivationCode(code, usedBy){
   active.splice(idx, 1);
   saveActiveCodes(active);
   const used = getUsedCodes();
-  used.push({ code: item.code, usedBy: usedBy || 'Unknown', usedAt: Date.now(), source: item.source });
+  used.push({ code:item.code, usedBy:usedBy || 'Unknown', usedAt:Date.now(), source:item.source });
   saveUsedCodes(used);
   return true;
 }
@@ -1111,13 +1186,13 @@ function consumeActivationCode(code, usedBy){
 let currentUser = null;
 let adminLogged = false;
 const state = {
-  game: { current: null, question: null, phase: 'idle', timeLeft: 10, timer: null, adWatched: false, answered: false, correct: false, index: 0 },
-  violationTarget: null,
-  banTarget: null,
-  convertSource: 'points',
-  withdrawSource: 'account',
-  rulesUser: 'ALL',
-  updatesUser: 'ALL'
+  game:{ current:null, question:null, phase:'idle', timeLeft:10, timer:null, adWatched:false, answered:false, correct:false, index:0 },
+  violationTarget:null,
+  banTarget:null,
+  convertSource:'points',
+  withdrawSource:'account',
+  rulesUser:'ALL',
+  updatesUser:'ALL'
 };
 
 /* ============================================================
@@ -1149,11 +1224,8 @@ function checkInviterCode(){
   if(!code) return;
   const r = resolveReferralCode(code);
   if(r.ok){
-    if(r.isDefault){
-      res.textContent = '✓ Default referral (ADMIN) code accepted.';
-    } else {
-      res.textContent = '✓ Referral found: ' + (r.inviter ? r.inviter.username : 'Default');
-    }
+    if(r.isDefault) res.textContent = '✓ Default referral (ADMIN) code accepted.';
+    else res.textContent = '✓ Referral found: ' + (r.inviter ? r.inviter.username : 'Default');
     res.style.display = 'block';
   }
   else { err.textContent = '✕ ' + r.msg; err.style.display = 'block'; }
@@ -1170,21 +1242,16 @@ function checkActivationCode(){
   else { err.textContent = '✕ ' + v.msg; err.style.display = 'block'; }
 }
 
-function isMaintenance(){
-  const sc = S.get('siteControl', {});
-  return !!sc.maintenance;
-}
+function isMaintenance(){ return !!S.get('siteControl', {}).maintenance; }
 function showMaintenanceBanner(target){
   const el = target === 'auth' ? $('accountStatusBanner') : $('dashStatusBanner');
   if(!el) return;
-  const mc = S.get('maintenanceConfig', { message:'We are currently performing scheduled maintenance. Please try again later.' });
+  const mc = S.get('maintenanceConfig', { message:'Maintenance in progress.' });
   el.style.display = 'block';
-  el.innerHTML = '<strong>🛠️ Site Maintenance</strong><br>' + esc(mc.message || 'We are currently performing scheduled maintenance.');
+  el.innerHTML = '<strong>🛠️ Site Maintenance</strong><br>' + esc(mc.message || 'Maintenance in progress.');
 }
 
-/* ============================================================
-   SIGNUP (REFERRAL OPTIONAL)
-   ============================================================ */
+/* SIGNUP — Optional Referral */
 function handleSignup(e){
   if(e && e.preventDefault) e.preventDefault();
   try {
@@ -1194,10 +1261,10 @@ function handleSignup(e){
     const inv = val('signupInviterCode').toUpperCase();
     const act = val('signupActivationCode').toUpperCase();
 
-    if(!name || !un || !em || !pw){ notify('Missing fields', 'Please fill in all required fields.'); return false; }
-    if(pw !== cp){ notify('Password mismatch', 'The passwords do not match.'); return false; }
+    if(!name || !un || !em || !pw){ notify('Missing fields', 'Fill in all required fields.'); return false; }
+    if(pw !== cp){ notify('Password mismatch', 'Passwords do not match.'); return false; }
     if(pw.length < 4){ notify('Weak password', 'Password must be at least 4 characters.'); return false; }
-    if(!act){ notify('Activation required', 'Please enter a valid activation code.'); return false; }
+    if(!act){ notify('Activation required', 'Enter a valid activation code.'); return false; }
 
     const fp = getDeviceFingerprint();
     if(isDeviceRegistered(fp)){
@@ -1209,6 +1276,7 @@ function handleSignup(e){
     if(users.some(u => u.email === em)){ notify('Email taken', 'This email is already registered.'); return false; }
     if(users.some(u => String(u.username).toLowerCase() === un.toLowerCase())){ notify('Username taken', 'That username is already in use.'); return false; }
 
+    /* Referral — OPTIONAL */
     let inviter = null;
     if(inv){
       const r = resolveReferralCode(inv);
@@ -1243,7 +1311,7 @@ function handleSignup(e){
       registeredOn: nowISO(),
       deviceFingerprint: fp,
       deviceName: getDeviceName(),
-      device: { model: getDeviceName(), country: '—', ip: '—' },
+      device: { model:getDeviceName(), country:'—', ip:'—' },
       violations: [], status: 'active',
       suspendedUntil: null,
       statusReason: ''
@@ -1261,13 +1329,10 @@ function handleSignup(e){
     consumeActivationCode(act, un);
 
     currentUser = user;
-    S.set('session', user.id);
+    localStorage.setItem('hf_session', user.id);
     markOnline();
-    if(inviter){
-      notify('Welcome!', 'Your account has been created successfully. +' + userRules.inviteeReward + ' pts bonus!');
-    } else {
-      notify('Welcome!', 'Your account has been created successfully.');
-    }
+    if(inviter) notify('Welcome!', 'Account created! +' + userRules.inviteeReward + ' pts bonus!');
+    else notify('Welcome!', 'Account created successfully.');
     enterDashboard();
     return false;
   } catch(err){ console.error('Signup error:', err); notify('Error', 'Something went wrong during signup.'); return false; }
@@ -1280,11 +1345,11 @@ function showAccountStatusBanner(user, target){
   el.style.display = 'block';
   const reason = user.statusReason || 'No reason provided.';
   let next = '';
-  if(user.status === 'hold') next = 'Please contact the admin to remove the hold on your account.';
-  else if(user.status === 'deactivated') next = 'Please message the admin to reactivate your account.';
-  else if(user.status === 'perm') next = 'Your account is permanently banned. Contact admin for appeal.';
-  else if(user.status === 'suspended' && user.suspendedUntil) next = 'Your suspension ends on ' + fmtDate(user.suspendedUntil) + '.';
-  else next = 'Contact support for assistance.';
+  if(user.status === 'hold') next = 'Contact admin to remove the hold.';
+  else if(user.status === 'deactivated') next = 'Message the admin to reactivate your account.';
+  else if(user.status === 'perm') next = 'Account permanently banned. Contact admin for appeal.';
+  else if(user.status === 'suspended' && user.suspendedUntil) next = 'Suspension ends on ' + fmtDate(user.suspendedUntil) + '.';
+  else next = 'Contact support.';
   el.innerHTML = '<strong>Account Status:</strong> ' + esc(user.status.toUpperCase()) +
     '<br><strong>Reason:</strong> ' + esc(reason) +
     '<br><strong>Next step:</strong> ' + esc(next);
@@ -1293,46 +1358,34 @@ function showAccountStatusBanner(user, target){
 function handleLogin(e){
   if(e && e.preventDefault) e.preventDefault();
   try {
-    if(isMaintenance()){
-      showMaintenanceBanner('auth');
-      notify('Maintenance', 'The site is under maintenance. Please try again later.');
-      return false;
-    }
+    if(isMaintenance()){ showMaintenanceBanner('auth'); notify('Maintenance', 'Site under maintenance.'); return false; }
     const idf = val('loginEmail').toLowerCase(), pw = val('loginPassword');
-    if(!idf || !pw){ notify('Missing fields', 'Please enter your credentials.'); return false; }
+    if(!idf || !pw){ notify('Missing fields', 'Enter credentials.'); return false; }
     const u = findUser(x => x.email === idf || String(x.username).toLowerCase() === idf);
     if(!u){ notify('Not found', 'No account found with those credentials.'); return false; }
-    if(u.password !== pw){ notify('Wrong password', 'The password you entered is incorrect.'); return false; }
+    if(u.password !== pw){ notify('Wrong password', 'Password is incorrect.'); return false; }
 
     if(u.status === 'suspended' && u.suspendedUntil && Date.now() >= u.suspendedUntil){
-      u.status = 'active';
-      u.suspendedUntil = null;
-      u.violations = [];
-      u.statusReason = '';
+      u.status = 'active'; u.suspendedUntil = null; u.violations = []; u.statusReason = '';
       saveUsers(getUsers().map(x => x.id === u.id ? u : x));
     }
-
     if(u.status !== 'active'){
       showAccountStatusBanner(u, 'auth');
-      if(u.status === 'suspended' && u.suspendedUntil){
-        notify('Account suspended', 'Suspended until ' + fmtDate(u.suspendedUntil) + '.');
-      } else {
-        notify('Account restricted', 'Your account is currently ' + u.status + '.');
-      }
+      notify('Account restricted', 'Status: ' + u.status);
       return false;
     }
 
     currentUser = u;
-    S.set('session', u.id);
+    localStorage.setItem('hf_session', u.id);
     markOnline();
     notify('Welcome back!', 'Signed in as ' + u.username + '.');
     enterDashboard();
     return false;
-  } catch(err){ console.error('Login error:', err); notify('Error', 'Something went wrong during sign in.'); return false; }
+  } catch(err){ console.error('Login error:', err); notify('Error', 'Something went wrong.'); return false; }
 }
 
 function logout(){
-  S.set('session', null);
+  localStorage.removeItem('hf_session');
   if(currentUser){
     const online = S.get('onlineUsers', {});
     delete online[currentUser.id];
@@ -1406,29 +1459,23 @@ const QUOTES = [
 ];
 
 /* ============================================================
-   DASHBOARD RENDER
+   DASHBOARD
    ============================================================ */
 function renderDashboard(){
   if(!currentUser) return;
   refreshUser();
   const first = (currentUser.name || currentUser.username || 'Member').split(' ')[0];
-
   const wn = $('welcomeName'); if(wn) wn.textContent = first;
   const ws = $('welcomeSub'); if(ws) ws.textContent = 'Your premium dashboard is ready.';
-
   const qt = $('quoteText');
   if(qt){
     const q = QUOTES[Math.floor(Math.random() * QUOTES.length)];
     qt.innerHTML = q.replace(/\{name\}/g, esc(first));
   }
-
   const ba = $('balanceAmount'); if(ba) ba.textContent = money(currentUser.pureTaskBalance || 0);
   const pa = $('pointsAmount'); if(pa) pa.textContent = '★ Points: ' + fmtPts(currentUser.points || 0);
   const twa = $('totalWithdrawAmount');
-  if(twa){
-    const withdrawn = (currentUser.totalCashedOut != null ? currentUser.totalCashedOut : 0);
-    twa.textContent = '₱' + Number(withdrawn || 0).toFixed(1);
-  }
+  if(twa) twa.textContent = '₱' + Number(currentUser.totalCashedOut || 0).toFixed(1);
 
   const rules = getRules();
   const drbPts = Number(currentUser.drbPoints || 0);
@@ -1440,9 +1487,7 @@ function renderDashboard(){
   const drc = $('drbRefCode'); if(drc) drc.textContent = currentUser.inviteCode || '—';
 
   const ae = $('acctEmail'); if(ae) ae.textContent = currentUser.email || '—';
-
-  let inviterName = 'Direct Sign-up';
-  let inviterId = 'No Inviter';
+  let inviterName = 'Direct Sign-up', inviterId = 'No Inviter';
   if(currentUser.invitedBy){
     const inv = findUser(x => x.id === currentUser.invitedBy);
     if(inv){ inviterName = inv.username; inviterId = inv.id; }
@@ -1453,45 +1498,28 @@ function renderDashboard(){
 
   const am = $('acctMembership'); if(am) am.textContent = currentUser.registeredOn ? fmtDateShort(currentUser.registeredOn) : '—';
   const amt = $('acctMembershipTime'); if(amt) amt.textContent = currentUser.registeredOn ? fmtTime12(currentUser.registeredOn) : '—';
-
   const au = $('acctUserId'); if(au) au.textContent = currentUser.id || '—';
   const aa = $('acctActivation'); if(aa) aa.textContent = currentUser.activationCode || 'NONE';
-
   const tu = $('acctTotalUsers'); if(tu) tu.textContent = getUsers().length;
   const ou = $('acctOnlineUsers'); if(ou) ou.textContent = getOnlineCount();
 }
 
-/* NAVIGATION */
 function hideHome(){
-  const bc = $('balanceCard'); if(bc) bc.style.display = 'none';
-  const dc = $('drbCard'); if(dc) dc.style.display = 'none';
-  const db = $('dashboardBoxes'); if(db) db.style.display = 'none';
-  const bw = $('bannerWrap'); if(bw) bw.style.display = 'none';
+  ['balanceCard','drbCard','dashboardBoxes','bannerWrap'].forEach(id => { const el = $(id); if(el) el.style.display = 'none'; });
 }
 function showHome(){
   document.querySelectorAll('.focus-page').forEach(p => p.style.display = 'none');
-  const bc = $('balanceCard'); if(bc) bc.style.display = '';
-  const dc = $('drbCard'); if(dc) dc.style.display = '';
-  const db = $('dashboardBoxes'); if(db) db.style.display = '';
-  const bw = $('bannerWrap'); if(bw) bw.style.display = '';
+  ['balanceCard','drbCard','dashboardBoxes','bannerWrap'].forEach(id => { const el = $(id); if(el) el.style.display = ''; });
   renderBanner();
-  if(currentUser){
-    renderDashboard();
-    checkPendingWithdrawPopup();
-    checkUpdatePopup();
-  }
+  if(currentUser){ renderDashboard(); checkPendingWithdrawPopup(); checkUpdatePopup(); }
 }
-function backDashboard(){
-  showHome();
-  renderDashboard();
-  window.scrollTo(0, 0);
-}
+function backDashboard(){ showHome(); renderDashboard(); window.scrollTo(0,0); }
 function showFocus(id){
   if(!currentUser) return;
   hideHome();
   document.querySelectorAll('.focus-page').forEach(p => p.style.display = 'none');
   const t = $(id); if(t) t.style.display = 'block';
-  window.scrollTo(0, 0);
+  window.scrollTo(0,0);
   switch(id){
     case 'drbPageFocus': renderDrbPage(); break;
     case 'cashoutFocus': renderCashout(); break;
@@ -1509,51 +1537,39 @@ function checkPendingWithdrawPopup(){
   const cashouts = S.get('cashouts', []).filter(c => c.userId === currentUser.id);
   const pending = cashouts.filter(c => c.status === 'pending');
   const finalOnes = cashouts.filter(c => c.status === 'approved' || c.status === 'rejected');
-
   const seenFinal = S.get('seenFinalCashouts_' + currentUser.id, {});
   const unseenFinal = finalOnes.filter(c => !seenFinal[c.ref]);
-
   let target = null;
-  if(pending.length){
-    target = pending[pending.length - 1];
-  } else if(unseenFinal.length){
+  if(pending.length) target = pending[pending.length - 1];
+  else if(unseenFinal.length){
     target = unseenFinal[unseenFinal.length - 1];
     seenFinal[target.ref] = true;
     S.set('seenFinalCashouts_' + currentUser.id, seenFinal);
   }
-
   if(!target) return;
-
   const statusIcon = target.status === 'approved' ? '✅' : target.status === 'rejected' ? '❌' : '⏳';
   const statusColor = target.status === 'approved' ? '#8FE8B8' : target.status === 'rejected' ? '#FF9BA8' : '#F5D28A';
   const autoMsg = target.status === 'approved'
-    ? 'Your withdrawal has been approved and processed successfully. Please check your ' + target.mode + ' account for the received amount.'
+    ? 'Withdrawal approved and processed. Check your ' + target.mode + ' account.'
     : target.status === 'rejected'
-      ? 'Your withdrawal was rejected. The amount has been refunded to your account.'
-      : 'Your withdrawal request is still pending. Please wait for admin approval.';
-
+      ? 'Withdrawal rejected. Amount refunded.'
+      : 'Withdrawal still pending. Please wait for admin approval.';
   const html =
     '<div style="text-align:left">' +
     '<div style="text-align:center;font-size:38px;margin-bottom:8px;">' + statusIcon + '</div>' +
     '<div style="text-align:center;font-family:Georgia,serif;font-size:17px;color:' + statusColor + ';font-weight:900;margin-bottom:10px;">' + target.status.toUpperCase() + '</div>' +
     '<div class="receipt-row"><span class="receipt-label">Reference</span><span class="receipt-value">' + esc(target.ref) + '</span></div>' +
-    '<div class="receipt-row"><span class="receipt-label">Invoice</span><span class="receipt-value">' + esc(target.invoice || target.ref) + '</span></div>' +
     '<div class="receipt-row"><span class="receipt-label">Source</span><span class="receipt-value">' + (target.source === 'drb' ? 'DRB Points' : 'Account Balance') + '</span></div>' +
     '<div class="receipt-row"><span class="receipt-label">Method</span><span class="receipt-value">' + esc(target.mode) + '</span></div>' +
     '<div class="receipt-row"><span class="receipt-label">Total Request</span><span class="receipt-value">' + money(target.amount) + '</span></div>' +
-    '<div class="receipt-row"><span class="receipt-label">Less</span><span class="receipt-value">-' + money(target.less) + '</span></div>' +
     '<div class="receipt-row"><span class="receipt-label">Total Received</span><span class="receipt-value receipt-amount">' + money(target.received) + '</span></div>' +
     '<div class="receipt-row"><span class="receipt-label">Date</span><span class="receipt-value">' + esc(fmtDate(target.date)) + '</span></div>' +
     '<div style="margin-top:14px;padding:12px;border-radius:11px;background:rgba(232,184,92,.08);border:1px solid var(--line-soft);font-size:12px;line-height:1.6;color:rgba(255,245,232,.8);">' + esc(autoMsg) + '</div>' +
-    (target.proofImage ? '<div style="margin-top:12px;"><div style="font-size:11px;color:rgba(255,245,232,.5);margin-bottom:6px;font-weight:700;">Proof of Payout:</div><img src="' + target.proofImage + '" style="max-width:100%;border-radius:10px;border:1px solid var(--line);"></div>' : '') +
+    (target.proofImage ? '<div style="margin-top:12px;"><img src="' + target.proofImage + '" style="max-width:100%;border-radius:10px;border:1px solid var(--line);"></div>' : '') +
     '</div>';
-
   openModal({
-    icon: statusIcon,
-    type: target.status === 'approved' ? 'success' : target.status === 'rejected' ? 'error' : 'warning',
-    title: 'Withdrawal ' + target.status,
-    html,
-    buttons: [{ text:'OK', cls:'modal-btn-primary', fn:closeModal }]
+    icon:statusIcon, type:target.status === 'approved' ? 'success' : target.status === 'rejected' ? 'error' : 'warning',
+    title:'Withdrawal ' + target.status, html, buttons:[{ text:'OK', cls:'modal-btn-primary', fn:closeModal }]
   });
 }
 
@@ -1572,39 +1588,26 @@ function checkUpdatePopup(){
     return u.target === currentUser.id;
   });
   if(!valid.length) return;
-
   const seen = S.get('seenUpdates_' + currentUser.id, {});
   const unseen = valid.filter(u => !seen[u.id]);
   if(!unseen.length) return;
-
   const upd = unseen[unseen.length - 1];
   seen[upd.id] = true;
   S.set('seenUpdates_' + currentUser.id, seen);
-
-  const parts = [];
-  parts.push('<div style="text-align:left">');
-  if(upd.message){
-    parts.push('<div style="padding:12px;border-radius:11px;background:rgba(232,184,92,.08);border:1px solid var(--line-soft);font-size:13px;line-height:1.6;color:rgba(255,245,232,.85);margin-bottom:10px;">' + esc(upd.message) + '</div>');
-  }
+  const parts = ['<div style="text-align:left">'];
+  if(upd.message) parts.push('<div style="padding:12px;border-radius:11px;background:rgba(232,184,92,.08);border:1px solid var(--line-soft);font-size:13px;line-height:1.6;color:rgba(255,245,232,.85);margin-bottom:10px;">' + esc(upd.message) + '</div>');
   if(upd.hasPointsChange){
     const sign = upd.pointsChange > 0 ? '+' : '';
     parts.push('<div class="receipt-row"><span class="receipt-label">Points Change</span><span class="receipt-value">' + sign + fmtPts(upd.pointsChange) + ' pts</span></div>');
   }
-  if(upd.link){
-    parts.push('<div class="receipt-row"><span class="receipt-label">Link</span><span class="receipt-value"><a href="' + esc(upd.link) + '" target="_blank" style="color:var(--gold);">' + esc(upd.link) + '</a></span></div>');
-  }
+  if(upd.link) parts.push('<div class="receipt-row"><span class="receipt-label">Link</span><span class="receipt-value"><a href="' + esc(upd.link) + '" target="_blank" style="color:var(--gold);">' + esc(upd.link) + '</a></span></div>');
   parts.push('</div>');
-
-  openModal({
-    icon: '✉️',
-    type: 'warning',
-    title: upd.title || 'Admin Update',
-    html: parts.join(''),
-    buttons: [{ text:'OK', cls:'modal-btn-primary', fn:closeModal }]
-  });
+  openModal({ icon:'✉️', type:'warning', title:upd.title || 'Admin Update', html:parts.join(''), buttons:[{ text:'OK', cls:'modal-btn-primary', fn:closeModal }] });
 }
 
-/* DRB PAGE */
+/* ============================================================
+   DRB PAGE / HISTORY / COPY LINK
+   ============================================================ */
 function renderDrbPage(){
   if(!currentUser) return;
   refreshUser();
@@ -1613,130 +1616,84 @@ function renderDrbPage(){
   const dpp = $('drbPagePeso'); if(dpp) dpp.textContent = money((currentUser.drbPoints || 0) / rules.conversionRate);
   const dpi = $('drbPageInvites'); if(dpi) dpi.textContent = currentUser.totalInvites || 0;
   const dpu = $('drbPageUnused'); if(dpu) dpu.textContent = currentUser.unusedInvites || 0;
-
   const myRef = $('myRefCode'); if(myRef) myRef.textContent = currentUser.inviteCode || '—';
   const linkInput = $('myInviteLink');
   if(linkInput){
     const base = window.location.href.split('#')[0].split('?')[0];
-    const ref = currentUser.inviteCode || '';
-    linkInput.value = base + '?ref=' + encodeURIComponent(ref);
+    linkInput.value = base + '?ref=' + encodeURIComponent(currentUser.inviteCode || '');
   }
-
-  const drbLog = S.get('drbActivity', []).filter(a => a.userId === currentUser.id).reverse().slice(0, 30);
+  const drbLog = S.get('drbActivity', []).filter(a => a.userId === currentUser.id).reverse().slice(0,30);
   const el = $('drbActivityList'); if(!el) return;
   if(!drbLog.length){ el.innerHTML = '<div class="empty-history">No DRB activity yet.</div>'; return; }
   el.innerHTML = drbLog.map(a =>
-    '<div class="history-item">' +
-      '<div class="history-top"><span class="history-title">' + esc(a.type || 'DRB') + '</span>' +
-      '<span class="history-amount">' + (a.amount >= 0 ? '+' : '') + fmtPts(a.amount) + '</span></div>' +
-      '<div class="history-bottom">' + esc(fmtDate(a.date)) + ' • ' + esc(a.note || '') + '</div>' +
-    '</div>'
+    '<div class="history-item"><div class="history-top"><span class="history-title">' + esc(a.type || 'DRB') + '</span>' +
+    '<span class="history-amount">' + (a.amount >= 0 ? '+' : '') + fmtPts(a.amount) + '</span></div>' +
+    '<div class="history-bottom">' + esc(fmtDate(a.date)) + ' • ' + esc(a.note || '') + '</div></div>'
   ).join('');
 }
-
 function copyInviteLink(){
-  const input = $('myInviteLink');
-  if(!input) return;
-  input.select();
-  input.setSelectionRange(0, 99999);
+  const input = $('myInviteLink'); if(!input) return;
+  input.select(); input.setSelectionRange(0, 99999);
   try {
     if(navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(input.value);
     else document.execCommand('copy');
-    notify('Copied!', 'Invite link copied to clipboard.');
-  } catch(e){ notify('Copy failed', 'Please copy the link manually.'); }
+    notify('Copied!', 'Invite link copied.');
+  } catch(e){ notify('Copy failed', 'Copy manually.'); }
 }
-
-/* HISTORY */
 function renderHistory(){
   if(!currentUser) return;
   const cashouts = S.get('cashouts', []).filter(c => c.userId === currentUser.id).reverse();
   const cl = $('historyCashoutsList');
   if(cl){
-    if(!cashouts.length){ cl.innerHTML = '<div class="empty-history">No cashouts yet.</div>'; }
-    else {
-      cl.innerHTML = cashouts.map(c =>
-        '<div class="history-item">' +
-          '<div class="history-top"><span class="history-title">' + esc(c.ref) + '</span>' +
-          '<span class="history-amount">' + money(c.amount) + '</span></div>' +
-          '<div class="history-bottom">' + esc(fmtDate(c.date)) + ' • <span class="status ' + esc(c.status) + '">' + esc(c.status) + '</span></div>' +
-        '</div>'
-      ).join('');
-    }
+    cl.innerHTML = !cashouts.length ? '<div class="empty-history">No cashouts yet.</div>' :
+      cashouts.map(c => '<div class="history-item"><div class="history-top"><span class="history-title">' + esc(c.ref) + '</span><span class="history-amount">' + money(c.amount) + '</span></div><div class="history-bottom">' + esc(fmtDate(c.date)) + ' • <span class="status ' + esc(c.status) + '">' + esc(c.status) + '</span></div></div>').join('');
   }
-  const games = S.get('gameHistory', []).filter(g => g.userId === currentUser.id).reverse().slice(0, 60);
+  const games = S.get('gameHistory', []).filter(g => g.userId === currentUser.id).reverse().slice(0,60);
   const gl = $('historyGamesList');
   if(gl){
-    if(!games.length){ gl.innerHTML = '<div class="empty-history">No game rewards yet.</div>'; }
-    else {
-      gl.innerHTML = games.map(g =>
-        '<div class="history-item">' +
-          '<div class="history-top"><span class="history-title">' + esc(g.game) + '</span>' +
-          '<span class="history-amount">+' + fmtPts(g.points) + ' pts</span></div>' +
-          '<div class="history-bottom">' + esc(fmtDate(g.date)) + ' • ' + esc(g.question || '') + '</div>' +
-        '</div>'
-      ).join('');
-    }
+    gl.innerHTML = !games.length ? '<div class="empty-history">No game rewards yet.</div>' :
+      games.map(g => '<div class="history-item"><div class="history-top"><span class="history-title">' + esc(g.game) + '</span><span class="history-amount">+' + fmtPts(g.points) + ' pts</span></div><div class="history-bottom">' + esc(fmtDate(g.date)) + ' • ' + esc(g.question || '') + '</div></div>').join('');
   }
   const conv = S.get('convertLog', []).filter(c => c.userId === currentUser.id).reverse();
   const ccl = $('historyConvertList');
   if(ccl){
-    if(!conv.length){ ccl.innerHTML = '<div class="empty-history">No conversions yet.</div>'; }
-    else {
-      ccl.innerHTML = conv.map(c =>
-        '<div class="history-item">' +
-          '<div class="history-top"><span class="history-title">' + esc(c.ref) + '</span>' +
-          '<span class="history-amount">' + fmtPts(c.points) + ' pts → ' + money(c.peso) + '</span></div>' +
-          '<div class="history-bottom">' + esc(fmtDate(c.date)) + ' • ' + esc(c.from || 'points') + ' → ' + esc(c.to || 'Account Balance') + '</div>' +
-        '</div>'
-      ).join('');
-    }
+    ccl.innerHTML = !conv.length ? '<div class="empty-history">No conversions yet.</div>' :
+      conv.map(c => '<div class="history-item"><div class="history-top"><span class="history-title">' + esc(c.ref) + '</span><span class="history-amount">' + fmtPts(c.points) + ' pts → ' + money(c.peso) + '</span></div><div class="history-bottom">' + esc(fmtDate(c.date)) + ' • ' + esc(c.from || 'points') + ' → ' + esc(c.to || 'Account Balance') + '</div></div>').join('');
   }
 }
 
 /* ============================================================
    CONVERT
    ============================================================ */
-function openConvert(source){
-  state.convertSource = source || 'points';
-  showFocus('convertFocus');
-}
-
+function openConvert(source){ state.convertSource = source || 'points'; showFocus('convertFocus'); }
 function renderConvert(){
   if(!currentUser) return;
   refreshUser();
   const rules = getRules();
   const src = state.convertSource;
-  const lbl = $('convertSourceLabel');
-  const avail = $('convertAvailable');
-  const intro = $('convertIntro');
-  const rate = $('convertRateBox');
-
+  const lbl = $('convertSourceLabel'), avail = $('convertAvailable'), intro = $('convertIntro'), rate = $('convertRateBox');
   if(src === 'drb'){
     const pts = Number(currentUser.drbPoints || 0);
     if(lbl) lbl.textContent = 'DRB Points';
     if(avail) avail.textContent = fmtPts(pts) + ' pts';
     if(intro) intro.textContent = 'Convert your DRB Points to your Account Balance (Pure Task).';
-    if(rate) rate.innerHTML = 'DRB → Account Balance rate: <strong>' + rules.conversionRate + ' pts = ₱1.00</strong><br>Min convert: <strong>' + rules.convertMin + ' pts</strong> • Max: <strong>' + rules.convertMax + ' pts</strong>';
+    if(rate) rate.innerHTML = 'DRB → Account Balance: <strong>' + rules.conversionRate + ' pts = ₱1.00</strong><br>Min: <strong>' + rules.convertMin + ' pts</strong> • Max: <strong>' + rules.convertMax + ' pts</strong>';
   } else {
     const pts = Number(currentUser.points || 0);
     if(lbl) lbl.textContent = 'Points';
     if(avail) avail.textContent = fmtPts(pts) + ' pts';
     if(intro) intro.textContent = 'Convert your Points to your Account Balance (Pure Task).';
-    if(rate) rate.innerHTML = 'Points → Account Balance rate: <strong>' + rules.conversionRate + ' pts = ₱1.00</strong><br>Min convert: <strong>' + rules.convertMin + ' pts</strong> • Max: <strong>' + rules.convertMax + ' pts</strong>';
+    if(rate) rate.innerHTML = 'Points → Account Balance: <strong>' + rules.conversionRate + ' pts = ₱1.00</strong><br>Min: <strong>' + rules.convertMin + ' pts</strong> • Max: <strong>' + rules.convertMax + ' pts</strong>';
   }
   const inp = $('convertPointsInput'); if(inp){ inp.min = rules.convertMin; inp.max = rules.convertMax; inp.value = ''; }
   const pv = $('convertPreview'); if(pv) pv.textContent = '₱0.00';
 }
-
 function previewConvert(){
   const rules = getRules();
   const pts = Number(val('convertPointsInput'));
-  const pv = $('convertPreview');
-  if(!pv) return;
-  if(!pts){ pv.textContent = '₱0.00'; return; }
-  pv.textContent = money(pts / rules.conversionRate);
+  const pv = $('convertPreview'); if(!pv) return;
+  pv.textContent = pts ? money(pts / rules.conversionRate) : '₱0.00';
 }
-
 function handleConvert(e){
   if(e && e.preventDefault) e.preventDefault();
   if(!currentUser) return false;
@@ -1744,31 +1701,25 @@ function handleConvert(e){
   const rules = getRules();
   const src = state.convertSource;
   const pts = Number(val('convertPointsInput'));
-
-  if(!pts){ notify('Missing amount', 'Please enter the number of points to convert.'); return false; }
-  if(pts < rules.convertMin){ notify('Too low', 'Minimum convert is ' + rules.convertMin + ' pts.'); return false; }
-  if(pts > rules.convertMax){ notify('Too high', 'Maximum convert is ' + rules.convertMax + ' pts per transaction.'); return false; }
-
+  if(!pts){ notify('Missing amount', 'Enter points to convert.'); return false; }
+  if(pts < rules.convertMin){ notify('Too low', 'Min: ' + rules.convertMin + ' pts.'); return false; }
+  if(pts > rules.convertMax){ notify('Too high', 'Max: ' + rules.convertMax + ' pts.'); return false; }
   if(src === 'drb'){
-    if(pts > (currentUser.drbPoints || 0)){ notify('Insufficient DRB', 'Not enough DRB Points to convert.'); return false; }
+    if(pts > (currentUser.drbPoints || 0)){ notify('Insufficient DRB', 'Not enough DRB Points.'); return false; }
   } else {
-    if(pts > (currentUser.points || 0)){ notify('Insufficient points', 'Not enough points to convert.'); return false; }
+    if(pts > (currentUser.points || 0)){ notify('Insufficient points', 'Not enough points.'); return false; }
   }
-
   const peso = round(pts / rules.conversionRate);
   const ref = uid('CVT');
-
   updateUser(currentUser.id, u => {
     if(src === 'drb') u.drbPoints = round((u.drbPoints || 0) - pts);
     else u.points = round((u.points || 0) - pts);
     u.pureTaskBalance = round((u.pureTaskBalance || 0) + peso);
     u.balance = round((u.balance || 0) + peso);
   });
-
   const log = S.get('convertLog', []);
-  log.push({ ref, userId: currentUser.id, points: pts, peso, from: src, to: 'Account Balance (Pure Task)', date: nowISO() });
+  log.push({ ref, userId:currentUser.id, points:pts, peso, from:src, to:'Account Balance (Pure Task)', date:nowISO() });
   S.set('convertLog', log);
-
   const cr = $('convertReceipt');
   if(cr){
     cr.innerHTML =
@@ -1780,9 +1731,7 @@ function handleConvert(e){
       '<div class="receipt-row"><span class="receipt-label">Credited To</span><span class="receipt-value">Account Balance (Pure Task)</span></div>' +
       '<div class="receipt-row"><span class="receipt-label">Date</span><span class="receipt-value">' + esc(fmtDate(nowISO())) + '</span></div>';
   }
-
-  renderDashboard();
-  showFocus('convertReceiptFocus');
+  renderDashboard(); showFocus('convertReceiptFocus');
   notify('Converted!', fmtPts(pts) + ' pts → ' + money(peso) + ' Account Balance.');
   return false;
 }
@@ -1796,21 +1745,13 @@ function isCashoutWindowOpen(){
   const h = new Date().getHours();
   return h >= 18 && h < 20;
 }
-
-function openWithdraw(source){
-  state.withdrawSource = source || 'account';
-  showFocus('cashoutFocus');
-}
-
+function openWithdraw(source){ state.withdrawSource = source || 'account'; showFocus('cashoutFocus'); }
 function getAvailablePayoutMethods(){
   const pm = getPayoutMethods();
   const arr = [];
-  ['GCash','Maya','PayPal'].forEach(k => {
-    if(pm[k] && pm[k].enabled && pm[k].hasBalance) arr.push(k);
-  });
+  ['GCash','Maya','PayPal'].forEach(k => { if(pm[k] && pm[k].enabled && pm[k].hasBalance) arr.push(k); });
   return arr;
 }
-
 function renderCashout(){
   if(!currentUser) return;
   refreshUser();
@@ -1819,18 +1760,13 @@ function renderCashout(){
   const open = isCashoutWindowOpen();
   const msg = $('cashoutWindowMessage');
   if(msg){
-    if(open){ msg.className = 'info-box success-box'; msg.textContent = '✓ Withdraw window is OPEN. You may request a payout now.'; }
-    else { msg.className = 'info-box error-box'; msg.textContent = '✕ Withdraw window is CLOSED. Requests are accepted from 6:00 PM to 8:00 PM.'; }
+    if(open){ msg.className = 'info-box success-box'; msg.textContent = '✓ Withdraw window is OPEN.'; }
+    else { msg.className = 'info-box error-box'; msg.textContent = '✕ Withdraw window CLOSED. Open 6PM–8PM.'; }
   }
-
   const srcLbl = $('cashoutSourceLabel');
   if(srcLbl) srcLbl.textContent = src === 'drb' ? 'DRB Points' : 'Account Balance (Pure Task)';
-
-  let availablePeso = 0;
-  if(src === 'drb') availablePeso = Number(currentUser.drbPoints || 0) / rules.conversionRate;
-  else availablePeso = Number(currentUser.pureTaskBalance || 0);
+  const availablePeso = src === 'drb' ? (Number(currentUser.drbPoints || 0) / rules.conversionRate) : Number(currentUser.pureTaskBalance || 0);
   const cb = $('cashoutBalance'); if(cb) cb.textContent = money(availablePeso);
-
   const cu = $('cashoutUsername'); if(cu) cu.value = currentUser.username;
   const ci = $('cashoutUserId'); if(ci) ci.value = currentUser.id;
   const ce = $('cashoutEmail'); if(ce) ce.value = currentUser.email;
@@ -1840,128 +1776,83 @@ function renderCashout(){
   if(modeSel){
     const methods = getAvailablePayoutMethods();
     const prev = modeSel.value;
-    if(!methods.length){
-      modeSel.innerHTML = '<option value="">No payout method available</option>';
-    } else {
-      modeSel.innerHTML = '<option value="">Select payout method</option>' +
-        methods.map(m => '<option value="' + esc(m) + '">' + esc(m) + '</option>').join('');
+    if(!methods.length) modeSel.innerHTML = '<option value="">No payout method available</option>';
+    else {
+      modeSel.innerHTML = '<option value="">Select payout method</option>' + methods.map(m => '<option value="' + esc(m) + '">' + esc(m) + '</option>').join('');
       if(methods.includes(prev)) modeSel.value = prev;
     }
   }
-
-  const inv = $('invoiceNumber');
-  if(inv && !inv.value) inv.value = uid('INV');
-
+  const inv = $('invoiceNumber'); if(inv && !inv.value) inv.value = uid('INV');
   updateWithdrawRules(src);
   calculateCashout();
 }
-
 function updateWithdrawRules(src){
   const rules = getRules();
-  const box = $('withdrawRulesBox');
-  if(!box) return;
+  const box = $('withdrawRulesBox'); if(!box) return;
   const unused = Number(currentUser.unusedInvites || 0);
   const methods = getAvailablePayoutMethods();
   const methodList = methods.length ? methods.join(' / ') : 'None available';
   if(src === 'drb'){
-    box.innerHTML =
-      '<strong>DRB Withdraw Rules</strong><br>' +
-      '• ' + rules.conversionRate + ' pts = ₱1.00<br>' +
-      '• Min: ₱1.00 • Max: ₱5.00<br>' +
-      '• Less deduction: <strong>' + rules.drbLess + '%</strong><br>' +
-      '• Daily limit: <strong>' + (rules.cashoutDailyLimit || 1) + '</strong><br>' +
-      '• Available payout methods: <strong>' + esc(methodList) + '</strong><br>' +
-      '• Unused invites: <strong>' + unused + '</strong>';
+    box.innerHTML = '<strong>DRB Withdraw Rules</strong><br>• ' + rules.conversionRate + ' pts = ₱1.00<br>• Min ₱1 • Max ₱5<br>• Less: <strong>' + rules.drbLess + '%</strong><br>• Daily limit: <strong>' + (rules.cashoutDailyLimit || 1) + '</strong><br>• Methods: <strong>' + esc(methodList) + '</strong><br>• Unused invites: <strong>' + unused + '</strong>';
   } else {
-    box.innerHTML =
-      '<strong>Account Balance Withdraw Rules</strong><br>' +
-      '• Min: ₱1.00 • Max: ₱5.00<br>' +
-      '• Less deduction: <strong>' + rules.pureTaskLess + '%</strong><br>' +
-      '• Daily limit: <strong>' + (rules.cashoutDailyLimit || 1) + '</strong><br>' +
-      '• Available payout methods: <strong>' + esc(methodList) + '</strong><br>' +
-      '• ₱3 needs 3 unused invites • ₱5 needs 5 unused invites<br>' +
-      '• Your unused invites: <strong>' + unused + '</strong>';
+    box.innerHTML = '<strong>Account Balance Withdraw Rules</strong><br>• Min ₱1 • Max ₱5<br>• Less: <strong>' + rules.pureTaskLess + '%</strong><br>• Daily limit: <strong>' + (rules.cashoutDailyLimit || 1) + '</strong><br>• Methods: <strong>' + esc(methodList) + '</strong><br>• ₱3 needs 3 unused invites • ₱5 needs 5 unused invites<br>• Your unused invites: <strong>' + unused + '</strong>';
   }
 }
-
 function handlePayoutModeChange(){
   const mode = val('payoutMode');
-  const numLabel = $('payoutNumberLabel'); const numInput = $('payoutNumber');
-  const nameLabel = $('payoutNameLabel'); const notice = $('payoutLimitNotice');
+  const numLabel = $('payoutNumberLabel'), numInput = $('payoutNumber');
+  const nameLabel = $('payoutNameLabel'), notice = $('payoutLimitNotice');
   if(!numLabel || !numInput || !nameLabel || !notice) return;
-  if(mode === 'PayPal'){ numLabel.textContent = 'PayPal Email'; numInput.placeholder = 'your@paypal.com'; nameLabel.textContent = 'PayPal Account Name'; notice.style.display = 'block'; notice.textContent = 'PayPal payouts are processed within 1–10 hours.'; }
-  else if(mode === 'GCash' || mode === 'Maya'){ numLabel.textContent = mode + ' Number'; numInput.placeholder = '09XXXXXXXXX'; nameLabel.textContent = mode + ' Account Name'; notice.style.display = 'block'; notice.textContent = mode + ' payouts are processed within 1–10 hours.'; }
-  else { notice.style.display = 'none'; }
+  if(mode === 'PayPal'){ numLabel.textContent = 'PayPal Email'; numInput.placeholder = 'your@paypal.com'; nameLabel.textContent = 'PayPal Account Name'; notice.style.display = 'block'; notice.textContent = 'PayPal payouts: 1–10 hours.'; }
+  else if(mode === 'GCash' || mode === 'Maya'){ numLabel.textContent = mode + ' Number'; numInput.placeholder = '09XXXXXXXXX'; nameLabel.textContent = mode + ' Account Name'; notice.style.display = 'block'; notice.textContent = mode + ' payouts: 1–10 hours.'; }
+  else notice.style.display = 'none';
 }
-
 function calculateCashout(){
   const rules = getRules();
   const src = state.withdrawSource || 'account';
   const lessPct = src === 'drb' ? rules.drbLess : rules.pureTaskLess;
   const amt = Number(val('cashoutAmount'));
-  const tr = $('totalRequest');
-  const sn = $('safetyNetAmount');
-  const rc = $('totalReceived');
-
-  if(!amt){
-    if(tr) tr.value = '₱0.00';
-    if(sn) sn.value = '₱0.00';
-    if(rc) rc.value = '₱0.00';
-    return;
-  }
+  const tr = $('totalRequest'), sn = $('safetyNetAmount'), rc = $('totalReceived');
+  if(!amt){ if(tr) tr.value = '₱0.00'; if(sn) sn.value = '₱0.00'; if(rc) rc.value = '₱0.00'; return; }
   const less = round(amt * (lessPct / 100));
   const received = round(amt - less);
   if(tr) tr.value = money(amt);
   if(sn) sn.value = '-' + money(less) + ' (' + lessPct + '%)';
   if(rc) rc.value = money(received);
 }
-
 function handleCashout(e){
   if(e && e.preventDefault) e.preventDefault();
   if(!currentUser) return false;
   refreshUser();
   const rules = getRules();
-  if(!isCashoutWindowOpen()){ notify('Window closed', 'Withdraw is only available from 6:00 PM to 8:00 PM.'); return false; }
-
+  if(!isCashoutWindowOpen()){ notify('Window closed', 'Withdraw available 6:00 PM to 8:00 PM.'); return false; }
   const src = state.withdrawSource || 'account';
   const amt = Number(val('cashoutAmount'));
-  const mode = val('payoutMode');
-  const number = val('payoutNumber');
-  const name = val('payoutName');
-
-  if(!amt){ notify('Select amount', 'Please select a withdrawal amount.'); return false; }
-  if(!mode){ notify('Select method', 'Please choose a payout method.'); return false; }
-  if(!number){ notify('Missing details', 'Please enter your payout number/email.'); return false; }
-
+  const mode = val('payoutMode'), number = val('payoutNumber'), name = val('payoutName');
+  if(!amt){ notify('Select amount', 'Choose withdrawal amount.'); return false; }
+  if(!mode){ notify('Select method', 'Choose payout method.'); return false; }
+  if(!number){ notify('Missing details', 'Enter payout number/email.'); return false; }
   const pm = getPayoutMethods();
-  if(!pm[mode] || !pm[mode].enabled || !pm[mode].hasBalance){
-    notify('Method unavailable', mode + ' is currently unavailable.');
-    return false;
-  }
+  if(!pm[mode] || !pm[mode].enabled || !pm[mode].hasBalance){ notify('Method unavailable', mode + ' unavailable.'); return false; }
 
   const inviteReq = { 1:0, 3:3, 5:5 }[amt] || 0;
   let invitesToUse = 0;
   if(src === 'account' && inviteReq > 0){
     const unused = Number(currentUser.unusedInvites || 0);
-    if(unused < inviteReq){
-      notify('Invites needed', 'You need ' + inviteReq + ' unused invites to withdraw ' + money(amt) + '. You have ' + unused + '.');
-      return false;
-    }
+    if(unused < inviteReq){ notify('Invites needed', 'Need ' + inviteReq + ' unused invites for ' + money(amt) + '. You have ' + unused + '.'); return false; }
     invitesToUse = inviteReq;
   }
-
   if(src === 'drb'){
-    const needPts = amt * rules.conversionRate;
-    if(needPts > (currentUser.drbPoints || 0)){ notify('Insufficient DRB', 'Not enough DRB Points for this withdraw.'); return false; }
+    if((amt * rules.conversionRate) > (currentUser.drbPoints || 0)){ notify('Insufficient DRB', 'Not enough DRB Points.'); return false; }
   } else {
-    if(amt > (currentUser.pureTaskBalance || 0)){ notify('Insufficient balance', 'Not enough Account Balance for this withdraw.'); return false; }
+    if(amt > (currentUser.pureTaskBalance || 0)){ notify('Insufficient balance', 'Not enough Account Balance.'); return false; }
   }
 
   const cashouts = S.get('cashouts', []);
   const today = new Date().toDateString();
   const todayCount = cashouts.filter(c => c.userId === currentUser.id && c.source === src && new Date(c.date).toDateString() === today).length;
   if(rules.cashoutDailyLimit && todayCount >= rules.cashoutDailyLimit){
-    notify('Limit reached', 'You can only make ' + rules.cashoutDailyLimit + ' ' + (src === 'drb' ? 'DRB' : 'Account Balance') + ' withdraw request(s) per day.');
+    notify('Limit reached', 'Max ' + rules.cashoutDailyLimit + ' ' + (src === 'drb' ? 'DRB' : 'Account') + ' request(s)/day.');
     return false;
   }
 
@@ -1971,15 +1862,12 @@ function handleCashout(e){
   const ref = uid('CSH');
   const invoice = val('invoiceNumber') || uid('INV');
 
-  const record = {
-    ref, invoice, source: src,
-    userId: currentUser.id, username: currentUser.username, email: currentUser.email,
-    amount: amt, less, received, mode, number, name,
-    invitesUsed: invitesToUse,
-    status: 'pending', date: nowISO(),
-    proofImage: null
-  };
-  cashouts.push(record);
+  cashouts.push({
+    ref, invoice, source:src,
+    userId:currentUser.id, username:currentUser.username, email:currentUser.email,
+    amount:amt, less, received, mode, number, name,
+    invitesUsed:invitesToUse, status:'pending', date:nowISO(), proofImage:null
+  });
   S.set('cashouts', cashouts);
 
   updateUser(currentUser.id, u => {
@@ -1993,7 +1881,7 @@ function handleCashout(e){
         u.unusedInvites = Math.max(0, (u.unusedInvites || 0) - invitesToUse);
         u.drbPoints = Math.max(0, round((u.drbPoints || 0) - (invitesToUse * rules.inviterReward)));
         const drbLog = S.get('drbActivity', []);
-        drbLog.push({ userId: currentUser.id, type:'Invites Used (Pure Task)', amount: -invitesToUse * rules.inviterReward, note: invitesToUse + ' invites used for withdraw', date: nowISO() });
+        drbLog.push({ userId:currentUser.id, type:'Invites Used (Pure Task)', amount:-invitesToUse * rules.inviterReward, note:invitesToUse + ' invites used for withdraw', date:nowISO() });
         S.set('drbActivity', drbLog);
       }
     }
@@ -2006,9 +1894,8 @@ function handleCashout(e){
     cr.innerHTML =
       '<div class="receipt-title">Withdraw Receipt</div>' +
       '<div class="receipt-row"><span class="receipt-label">Reference</span><span class="receipt-value">' + esc(ref) + '</span></div>' +
-      '<div class="receipt-row"><span class="receipt-label">Invoice Number</span><span class="receipt-value">' + esc(invoice) + '</span></div>' +
+      '<div class="receipt-row"><span class="receipt-label">Invoice</span><span class="receipt-value">' + esc(invoice) + '</span></div>' +
       '<div class="receipt-row"><span class="receipt-label">Source</span><span class="receipt-value">' + (src === 'drb' ? 'DRB Points' : 'Account Balance') + '</span></div>' +
-      '<div class="receipt-row"><span class="receipt-label">Account</span><span class="receipt-value">@' + esc(currentUser.username) + '</span></div>' +
       '<div class="receipt-row"><span class="receipt-label">Method</span><span class="receipt-value">' + esc(mode) + '</span></div>' +
       '<div class="receipt-row"><span class="receipt-label">Total Request</span><span class="receipt-value">' + money(amt) + '</span></div>' +
       '<div class="receipt-row"><span class="receipt-label">Less (' + lessPct + '%)</span><span class="receipt-value">-' + money(less) + '</span></div>' +
@@ -2017,11 +1904,9 @@ function handleCashout(e){
       '<div class="receipt-row"><span class="receipt-label">Status</span><span class="receipt-value">Pending</span></div>' +
       '<div class="receipt-row"><span class="receipt-label">Date</span><span class="receipt-value">' + esc(fmtDate(nowISO())) + '</span></div>';
   }
-
   const cf = $('cashoutForm'); if(cf) cf.reset();
   const inv = $('invoiceNumber'); if(inv) inv.value = '';
-  renderDashboard();
-  showFocus('cashoutReceiptFocus');
+  renderDashboard(); showFocus('cashoutReceiptFocus');
   return false;
 }
 
@@ -2036,37 +1921,25 @@ function getAllGames(){ return [...BUILTIN_GAMES, ...S.get('customGames', [])]; 
 function findGame(id){ return getAllGames().find(g => g.id === id); }
 function renderGamesList(){
   const el = $('gamesListContainer'); if(!el) return;
-  const all = getAllGames();
-  el.innerHTML = all.map(g =>
+  el.innerHTML = getAllGames().map(g =>
     '<div class="game-list-card" onclick="openGame(\'' + esc(g.id) + '\')">' +
       '<div class="game-list-icon">' + esc(g.icon || '🎮') + '</div>' +
       '<div class="game-list-text"><strong>' + esc(g.title) + '</strong><span>' + esc(g.desc || '') + '</span></div>' +
-      '<div class="game-list-arrow">→</div>' +
-    '</div>'
+      '<div class="game-list-arrow">→</div></div>'
   ).join('');
 }
 function openGame(id){
-  const g = findGame(id);
-  if(!g){ notify('Not found', 'That game is no longer available.'); return; }
+  const g = findGame(id); if(!g){ notify('Not found', 'Game no longer available.'); return; }
   state.game.current = g;
   const gt = $('gamePlayTitle'); if(gt) gt.textContent = (g.icon || '🎮') + ' ' + g.title;
-  const gd = $('gamePlayDesc'); if(gd) gd.textContent = g.desc || 'Get ready. Countdown starts at 10 seconds.';
-  resetGameUI();
-  showFocus('gamePlayFocus');
+  const gd = $('gamePlayDesc'); if(gd) gd.textContent = g.desc || 'Get ready.';
+  resetGameUI(); showFocus('gamePlayFocus');
 }
-function backToGamesList(){
-  stopGameTimer();
-  state.game.current = null;
-  showFocus('gamesFocus');
-}
+function backToGamesList(){ stopGameTimer(); state.game.current = null; showFocus('gamesFocus'); }
 function resetGameUI(){
   stopGameTimer();
-  state.game.question = null;
-  state.game.adWatched = false;
-  state.game.answered = false;
-  state.game.correct = false;
-  state.game.phase = 'idle';
-  state.game.index = 0;
+  state.game.question = null; state.game.adWatched = false; state.game.answered = false;
+  state.game.correct = false; state.game.phase = 'idle'; state.game.index = 0;
   const qt = $('questionText'); if(qt) qt.textContent = 'Press Start';
   const ql = $('questionNumberLabel'); if(ql) ql.textContent = 'GET READY';
   const gt = $('gameTimer'); if(gt) gt.textContent = '10';
@@ -2076,10 +1949,10 @@ function resetGameUI(){
   const gsub = $('gameSubmitButton'); if(gsub) gsub.disabled = true;
   const wa = $('watchAdButton'); if(wa) wa.disabled = true;
   const as = $('adStatus'); if(as) as.textContent = '📺 Answer correctly, then watch the ad to get points.';
-  const gd = $('gamePlayDesc'); if(gd && state.game.current) gd.textContent = state.game.current.desc || 'Get ready. Countdown starts at 10 seconds.';
+  const gd = $('gamePlayDesc'); if(gd && state.game.current) gd.textContent = state.game.current.desc || 'Get ready.';
 }
 function genMathQuestion(){
-  const ops = ['+', '-', '×'];
+  const ops = ['+','-','×'];
   const op = ops[Math.floor(Math.random() * ops.length)];
   let a, b, ans;
   if(op === '+'){ a = Math.floor(Math.random() * 50) + 1; b = Math.floor(Math.random() * 50) + 1; ans = a + b; }
@@ -2100,16 +1973,13 @@ function nextGameQuestion(){
   else if(g.id === 'series') question = genSeriesQuestion();
   else {
     const qs = g.questions || [];
-    if(!qs.length){ notify('No questions', 'This game has no questions configured.'); return; }
+    if(!qs.length){ notify('No questions', 'No questions configured.'); return; }
     question = qs[state.game.index % qs.length];
   }
   state.game.index++;
   state.game.question = question;
-  state.game.adWatched = false;
-  state.game.answered = false;
-  state.game.correct = false;
+  state.game.adWatched = false; state.game.answered = false; state.game.correct = false;
   state.game.phase = 'question';
-
   const qt = $('questionText'); if(qt) qt.textContent = question.q;
   const ql = $('questionNumberLabel'); if(ql) ql.textContent = 'QUESTION #' + state.game.index;
   const ga = $('gameAnswer'); if(ga){ ga.value = ''; ga.disabled = false; ga.focus(); }
@@ -2117,16 +1987,11 @@ function nextGameQuestion(){
   const gsub = $('gameSubmitButton'); if(gsub) gsub.disabled = false;
   const wa = $('watchAdButton'); if(wa) wa.disabled = true;
   const as = $('adStatus'); if(as) as.textContent = '📺 Answer correctly, then watch the ad to get points.';
-  const gd = $('gamePlayDesc'); if(gd) gd.textContent = 'Answer the question. After choosing, there is a 10-second verification countdown.';
-
+  const gd = $('gamePlayDesc'); if(gd) gd.textContent = 'Answer the question. After choosing, 10-second verification.';
   if(question.choices && question.choices.length){
     if(ga) ga.style.display = 'none';
     const mc = $('multipleChoiceContainer');
-    if(mc){
-      mc.innerHTML = question.choices.map(c =>
-        '<button type="button" class="choice-btn" onclick="chooseAnswer(\'' + esc(String(c)).replace(/'/g,"\\'") + '\')">' + esc(c) + '</button>'
-      ).join('');
-    }
+    if(mc) mc.innerHTML = question.choices.map(c => '<button type="button" class="choice-btn" onclick="chooseAnswer(\'' + esc(String(c)).replace(/'/g,"\\'") + '\')">' + esc(c) + '</button>').join('');
   } else {
     if(ga) ga.style.display = '';
     const mc = $('multipleChoiceContainer'); if(mc) mc.innerHTML = '';
@@ -2134,11 +1999,9 @@ function nextGameQuestion(){
 }
 function startGame(){
   const g = state.game.current; if(!g) return;
-  const rules = getRules();
-  const secs = Number(rules.questionIntervalSec) || 10;
-  state.game.index = 0;
-  state.game.phase = 'ready-countdown';
-  const gd = $('gamePlayDesc'); if(gd) gd.textContent = 'Countdown starting... question will appear after ' + secs + ' seconds.';
+  const secs = Number(getRules().questionIntervalSec) || 10;
+  state.game.index = 0; state.game.phase = 'ready-countdown';
+  const gd = $('gamePlayDesc'); if(gd) gd.textContent = 'Countdown starting... question in ' + secs + 's.';
   const ql = $('questionNumberLabel'); if(ql) ql.textContent = 'GET READY';
   const qt = $('questionText'); if(qt) qt.textContent = 'Get ready...';
   const gsb = $('gameStartButton'); if(gsb) gsb.disabled = true;
@@ -2156,65 +2019,50 @@ function startCountdown(seconds, done){
   state.game.timer = setInterval(() => {
     state.game.timeLeft--;
     const gtt = $('gameTimer'); if(gtt) gtt.textContent = state.game.timeLeft;
-    if(state.game.timeLeft <= 0){
-      stopGameTimer();
-      if(done) done();
-    }
+    if(state.game.timeLeft <= 0){ stopGameTimer(); if(done) done(); }
   }, 1000);
 }
 function chooseAnswer(v){
   const ga = $('gameAnswer'); if(ga) ga.value = v;
-  const mc = $('multipleChoiceContainer');
-  if(mc) mc.querySelectorAll('.choice-btn').forEach(b => b.disabled = true);
+  const mc = $('multipleChoiceContainer'); if(mc) mc.querySelectorAll('.choice-btn').forEach(b => b.disabled = true);
 }
 function submitGameAnswer(){
   const g = state.game.current, q = state.game.question;
   if(!g || !q || state.game.answered) return;
-  state.game.answered = true;
-  state.game.phase = 'verify-countdown';
+  state.game.answered = true; state.game.phase = 'verify-countdown';
   const rules = getRules();
   const secs = Number(rules.questionIntervalSec) || 10;
-
   const ga = $('gameAnswer');
   const given = ga ? String(ga.value || '').trim().toLowerCase() : '';
   const correct = String(q.a).trim().toLowerCase();
-
   if(ga) ga.disabled = true;
   const gsub = $('gameSubmitButton'); if(gsub) gsub.disabled = true;
-  const mc = $('multipleChoiceContainer');
-  if(mc) mc.querySelectorAll('.choice-btn').forEach(b => b.disabled = true);
-
-  const qt = $('questionText');
-  const as = $('adStatus');
-  const gd = $('gamePlayDesc');
-
+  const mc = $('multipleChoiceContainer'); if(mc) mc.querySelectorAll('.choice-btn').forEach(b => b.disabled = true);
+  const qt = $('questionText'), as = $('adStatus'), gd = $('gamePlayDesc');
   state.game.correct = (given === correct && given !== '');
-
   if(qt) qt.textContent = 'Verifying answer...';
-  if(as) as.textContent = '⏳ Verifying your answer...';
-  if(gd) gd.textContent = 'Please wait ' + secs + ' seconds while we verify your answer.';
-
+  if(as) as.textContent = '⏳ Verifying...';
+  if(gd) gd.textContent = 'Wait ' + secs + 's while we verify.';
   startCountdown(secs, () => {
     if(state.game.correct){
       if(qt) qt.textContent = '✅ Correct!';
-      if(as) as.textContent = '📺 Watch the ad to claim your ' + (rules.pointsPerCorrect || 10) + ' points.';
+      if(as) as.textContent = '📺 Watch the ad to claim ' + (rules.pointsPerCorrect || 10) + ' points.';
       if(gd) gd.textContent = 'Answer verified. Watch the ad to get your reward.';
       const wa = $('watchAdButton'); if(wa) wa.disabled = false;
     } else {
       if(qt) qt.textContent = '❌ Wrong answer';
       if(as) as.textContent = 'No reward this round. Next question will start automatically.';
-      if(gd) gd.textContent = 'Answer was incorrect. Moving to next question...';
+      if(gd) gd.textContent = 'Answer incorrect. Moving to next question...';
       const wa = $('watchAdButton'); if(wa) wa.disabled = true;
-      setTimeout(() => { startNextRoundAfterVerify(); }, 2500);
+      setTimeout(() => startNextRoundAfterVerify(), 2500);
     }
   });
 }
 function startNextRoundAfterVerify(){
   const g = state.game.current; if(!g) return;
-  const rules = getRules();
-  const secs = Number(rules.questionIntervalSec) || 10;
+  const secs = Number(getRules().questionIntervalSec) || 10;
   state.game.phase = 'verify-countdown';
-  const gd = $('gamePlayDesc'); if(gd) gd.textContent = 'Next question will appear after ' + secs + ' seconds.';
+  const gd = $('gamePlayDesc'); if(gd) gd.textContent = 'Next question in ' + secs + 's.';
   const ql = $('questionNumberLabel'); if(ql) ql.textContent = 'NEXT QUESTION';
   const qt = $('questionText'); if(qt) qt.textContent = 'Get ready...';
   const gt = $('gameTimer'); if(gt) gt.textContent = secs;
@@ -2222,28 +2070,22 @@ function startNextRoundAfterVerify(){
   const mc = $('multipleChoiceContainer'); if(mc) mc.innerHTML = '';
   startCountdown(secs, () => nextGameQuestion());
 }
-
-/* ---- NEW MONETAG REWARDED INTERSTITIAL ---- */
 function watchGameAd(){
   const g = state.game.current;
   if(!g){ notify('No game', 'Start a game first.'); return; }
-  if(!state.game.correct){ notify('Not eligible', 'Answer the question correctly first.'); return; }
-  if(state.game.adWatched){ notify('Already watched', 'You already claimed the reward.'); return; }
-
+  if(!state.game.correct){ notify('Not eligible', 'Answer correctly first.'); return; }
+  if(state.game.adWatched){ notify('Already watched', 'Reward already claimed.'); return; }
   const rules = getRules();
-  if(rules.adsEnabled === false){ notify('Ads disabled', 'Ads are currently disabled by admin.'); return; }
-
+  if(rules.adsEnabled === false){ notify('Ads disabled', 'Ads disabled by admin.'); return; }
   const wa = $('watchAdButton'); if(wa) wa.disabled = true;
   const as = $('adStatus'); if(as) as.textContent = '📺 Loading ad...';
-
-  if(typeof show_12543832 === 'function'){
+  if(typeof window.show_12543832 === 'function'){
     try {
-      show_12543832().then(() => {
-        // Reward dito pagkatapos mapanood ang ad
+      window.show_12543832().then(() => {
         finishGameAdReward(g);
       }).catch((err) => {
         console.error('Monetag error:', err);
-        const ast = $('adStatus'); if(ast) ast.textContent = '❌ Ad failed to load. Trying fallback...';
+        const ast = $('adStatus'); if(ast) ast.textContent = '❌ Ad failed. Trying fallback...';
         simulateFallbackAd(g);
       });
     } catch(err){
@@ -2255,11 +2097,7 @@ function watchGameAd(){
   }
 }
 function simulateFallbackAd(g){
-  openModal({
-    icon:'📺', title:'Advertisement (Demo)',
-    message:'Monetag ads require HTTPS/localhost.\nPlaying simulated ad for 3 seconds...',
-    buttons:[]
-  });
+  openModal({ icon:'📺', title:'Advertisement (Demo)', message:'Monetag ads require HTTPS/localhost.\nPlaying simulated ad for 3 seconds...', buttons:[] });
   setTimeout(() => { closeModal(); finishGameAdReward(g); }, 3000);
 }
 function finishGameAdReward(g){
@@ -2268,24 +2106,14 @@ function finishGameAdReward(g){
   const rules = getRules();
   const reward = Number(rules.pointsPerCorrect || g.points || 10);
   const uidLog = uid('GAME');
-
-  updateUser(currentUser.id, u => {
-    u.points = round((u.points || 0) + reward);
-  });
-
+  updateUser(currentUser.id, u => { u.points = round((u.points || 0) + reward); });
   const history = S.get('gameHistory', []);
-  history.push({
-    userId: currentUser.id, game: g.title, points: reward,
-    question: state.game.question ? state.game.question.q : '',
-    date: nowISO(), ref: uidLog
-  });
+  history.push({ userId:currentUser.id, game:g.title, points:reward, question:state.game.question ? state.game.question.q : '', date:nowISO(), ref:uidLog });
   S.set('gameHistory', history);
-
   const ast = $('adStatus'); if(ast) ast.textContent = '✅ Reward claimed: +' + fmtPts(reward) + ' points';
   renderDashboard();
   notify('Reward earned', 'You earned ' + fmtPts(reward) + ' points!');
-
-  setTimeout(() => { startNextRoundAfterVerify(); }, 1500);
+  setTimeout(() => startNextRoundAfterVerify(), 1500);
 }
 function stopGameTimer(){ if(state.game.timer){ clearInterval(state.game.timer); state.game.timer = null; } }
 
@@ -2294,7 +2122,7 @@ function stopGameTimer(){ if(state.game.timer){ clearInterval(state.game.timer);
    ============================================================ */
 function openModal(opts){
   const ov = $('modalOverlay'); if(!ov) return;
-  const card = $('modalCard'); const ic = $('modalIcon'); const title = $('modalTitle'); const msg = $('modalMessage'); const btns = $('modalButtons');
+  const ic = $('modalIcon'), title = $('modalTitle'), msg = $('modalMessage'), btns = $('modalButtons');
   if(ic){ ic.textContent = opts.icon || '!'; ic.className = 'modal-icon ' + (opts.type || ''); }
   if(title) title.textContent = opts.title || '';
   if(msg){
@@ -2326,6 +2154,7 @@ function notify(title, message){
   notifTimer = setTimeout(() => { el.style.display = 'none'; }, 4200);
 }
 
+
 /* ============================================================
    ADMIN
    ============================================================ */
@@ -2349,7 +2178,7 @@ function adminLogin(){
   const pw = val('adminPassInput');
   if(em === String(creds.email).toLowerCase() && pw === creds.password){
     adminLogged = true;
-    S.set('adminSession', true);
+    localStorage.setItem('hf_adminSession', 'true');
     closeModal();
     enterAdmin();
   } else { notify('Access denied', 'Invalid administrator credentials.'); }
@@ -2364,7 +2193,7 @@ function enterAdmin(){
 }
 function adminLogout(){
   adminLogged = false;
-  S.set('adminSession', false);
+  localStorage.removeItem('hf_adminSession');
   const adm = $('adminDashboard'); if(adm) adm.style.display = 'none';
   const a = $('authPage'); if(a) a.style.display = 'flex';
   showLogin();
@@ -2413,10 +2242,7 @@ function autoReactivateExpired(){
   const now = Date.now();
   users.forEach(u => {
     if(u.status === 'suspended' && u.suspendedUntil && now >= u.suspendedUntil){
-      u.status = 'active';
-      u.suspendedUntil = null;
-      u.violations = [];
-      u.statusReason = '';
+      u.status = 'active'; u.suspendedUntil = null; u.violations = []; u.statusReason = '';
       changed = true;
     }
   });
@@ -2460,28 +2286,19 @@ function renderAdminDashboardCharts(){
     ];
     barEl.innerHTML = bars.map(b => {
       const pct = Math.max(4, Math.round((b.val / maxVal) * 100));
-      return '<div class="bar-row">' +
-        '<div class="bar-label">' + esc(b.label) + '</div>' +
-        '<div class="bar-track"><div class="bar-fill" style="width:' + pct + '%"></div></div>' +
-        '<div class="bar-value">' + esc(String(b.val)) + '</div>' +
-      '</div>';
+      return '<div class="bar-row"><div class="bar-label">' + esc(b.label) + '</div><div class="bar-track"><div class="bar-fill" style="width:' + pct + '%"></div></div><div class="bar-value">' + esc(String(b.val)) + '</div></div>';
     }).join('');
   }
 
-  const pieEl = $('adminPieChart');
-  const legEl = $('adminPieLegend');
+  const pieEl = $('adminPieChart'), legEl = $('adminPieLegend');
   if(pieEl && legEl){
     const total = totalBalance + totalPoints + totalCashedOut;
-    let p1 = 0, p2 = 0, p3 = 0;
+    let p1 = 0, p2 = 0;
     if(total > 0){
       p1 = (totalBalance / total) * 100;
       p2 = (totalPoints / total) * 100;
-      p3 = (totalCashedOut / total) * 100;
-      pieEl.style.background =
-        'conic-gradient(#E8B85C 0% ' + p1.toFixed(1) + '%, #8FE8B8 ' + p1.toFixed(1) + '% ' + (p1 + p2).toFixed(1) + '%, #C9A2F5 ' + (p1 + p2).toFixed(1) + '% 100%)';
-    } else {
-      pieEl.style.background = 'rgba(232,184,92,.12)';
-    }
+      pieEl.style.background = 'conic-gradient(#E8B85C 0% ' + p1.toFixed(1) + '%, #8FE8B8 ' + p1.toFixed(1) + '% ' + (p1 + p2).toFixed(1) + '%, #C9A2F5 ' + (p1 + p2).toFixed(1) + '% 100%)';
+    } else pieEl.style.background = 'rgba(232,184,92,.12)';
     legEl.innerHTML =
       '<div class="legend-row"><span class="dot" style="background:#E8B85C;"></span>Pure Task Balance<span class="legend-val">' + money3(totalBalance) + '</span></div>' +
       '<div class="legend-row"><span class="dot" style="background:#8FE8B8;"></span>Total Points<span class="legend-val">' + fmtPts(totalPoints) + '</span></div>' +
@@ -2490,8 +2307,7 @@ function renderAdminDashboardCharts(){
 
   const topEl = $('adminTopInviters');
   if(topEl){
-    const now = Date.now();
-    const weekAgo = now - 7 * 24 * 3600000;
+    const weekAgo = Date.now() - 7 * 24 * 3600000;
     const counts = {};
     getUsers().forEach(u => {
       if(u.registeredOn && new Date(u.registeredOn).getTime() >= weekAgo && u.invitedBy){
@@ -2502,17 +2318,12 @@ function renderAdminDashboardCharts(){
       const inv = findUser(x => x.id === id);
       return { id, username: inv ? inv.username : 'Unknown', count: counts[id] };
     }).sort((a, b) => b.count - a.count).slice(0, 10);
-
-    if(!top.length){ topEl.innerHTML = '<div class="admin-empty">No invites in the past 7 days.</div>'; }
+    if(!top.length) topEl.innerHTML = '<div class="admin-empty">No invites in the past 7 days.</div>';
     else {
       const maxC = Math.max(...top.map(t => t.count), 1);
       topEl.innerHTML = top.map((t, i) => {
         const pct = Math.max(6, Math.round((t.count / maxC) * 100));
-        return '<div class="bar-row">' +
-          '<div class="bar-label">#' + (i + 1) + ' ' + esc(t.username) + '</div>' +
-          '<div class="bar-track"><div class="bar-fill" style="width:' + pct + '%"></div></div>' +
-          '<div class="bar-value">' + t.count + ' inv</div>' +
-        '</div>';
+        return '<div class="bar-row"><div class="bar-label">#' + (i + 1) + ' ' + esc(t.username) + '</div><div class="bar-track"><div class="bar-fill" style="width:' + pct + '%"></div></div><div class="bar-value">' + t.count + ' inv</div></div>';
       }).join('');
     }
   }
@@ -2538,33 +2349,28 @@ function renderAdminUsers(){
   const el = $('adminUsersList'); if(!el) return;
   if(!users.length){ el.innerHTML = '<div class="admin-empty">No active users.</div>'; return; }
   el.innerHTML = users.map(u => {
-    const suspendedUntil = u.suspendedUntil ? fmtDate(u.suspendedUntil) : '';
-    const suspTag = u.status === 'suspended' ? ('<div class="admin-user-row"><span>Suspended Until</span><strong>' + esc(suspendedUntil || 'Permanent') + '</strong></div>') : '';
+    const suspTag = u.status === 'suspended' ? '<div class="admin-user-row"><span>Suspended Until</span><strong>' + esc(u.suspendedUntil ? fmtDate(u.suspendedUntil) : 'Permanent') + '</strong></div>' : '';
     return '<div class="admin-user-item">' +
       '<div class="admin-user-header"><strong>' + esc(u.username) + '</strong><span class="admin-user-id">' + esc(u.id) + '</span></div>' +
       '<div class="admin-user-row"><span>Name</span><strong>' + esc(u.name) + '</strong></div>' +
       '<div class="admin-user-row"><span>Email</span><strong>' + esc(u.email) + '</strong></div>' +
       '<div class="admin-user-row"><span>Password</span><strong>' + esc(u.password) + '</strong></div>' +
       '<div class="admin-user-row"><span>Membership Date</span><strong>' + esc(u.registeredOn ? fmtDate(u.registeredOn) : '—') + '</strong></div>' +
-      '<div class="admin-user-row"><span>Device / Phone</span><strong>' + esc(u.deviceName || (u.device && u.device.model) || 'Unknown') + '</strong></div>' +
+      '<div class="admin-user-row"><span>Device / Phone</span><strong>' + esc(u.deviceName || 'Unknown') + '</strong></div>' +
       '<div class="admin-user-row"><span>DRB Points</span><strong>' + fmtPts(u.drbPoints || 0) + '</strong></div>' +
       '<div class="admin-user-row"><span>Pure Task Balance</span><strong>' + money3(u.pureTaskBalance || 0) + '</strong></div>' +
       '<div class="admin-user-row"><span>Points Balance</span><strong>' + fmtPts(u.points || 0) + '</strong></div>' +
       '<div class="admin-user-row"><span>Total Invites</span><strong>' + (u.totalInvites || 0) + '</strong></div>' +
       '<div class="admin-user-row"><span>Unused Invites</span><strong>' + (u.unusedInvites || 0) + '</strong></div>' +
-      '<div class="admin-user-row"><span>Status</span><strong>' + esc(u.status || 'active') + '</strong></div>' +
-      suspTag +
+      '<div class="admin-user-row"><span>Status</span><strong>' + esc(u.status || 'active') + '</strong></div>' + suspTag +
       '<div class="admin-user-row"><span>Violations</span><strong>' + (u.violations || []).length + '</strong></div>' +
       '<div class="admin-cashout-actions">' +
         '<button class="admin-view-btn" onclick="openUserInfo(\'' + esc(u.id) + '\')">View Info</button>' +
         '<button class="admin-penalty-btn" onclick="openViolationChoice(\'' + esc(u.id) + '\')">Give Violation</button>' +
         '<button class="admin-reject-btn" onclick="openBanModal(\'' + esc(u.id) + '\')">Deactivate</button>' +
-        (u.status === 'suspended'
-          ? '<button class="admin-reactivate-btn" onclick="adminReactivate(\'' + esc(u.id) + '\')">Reactivate</button>'
-          : '') +
+        (u.status === 'suspended' ? '<button class="admin-reactivate-btn" onclick="adminReactivate(\'' + esc(u.id) + '\')">Reactivate</button>' : '') +
         '<button class="admin-delete-btn" style="margin-top:0;" onclick="adminDeleteUserEntirely(\'' + esc(u.id) + '\')">🗑 Delete User</button>' +
-      '</div>' +
-    '</div>';
+      '</div></div>';
   }).join('');
 }
 
@@ -2572,8 +2378,7 @@ function openUserInfo(userId){
   const u = findUser(x => x.id === userId); if(!u) return;
   const content = $('userInfoModalContent'); if(!content) return;
   content.innerHTML =
-    '<h3>User Information</h3>' +
-    '<p class="user-modal-sub">' + esc(u.id) + '</p>' +
+    '<h3>User Information</h3><p class="user-modal-sub">' + esc(u.id) + '</p>' +
     '<div class="user-info-row"><span>Full Name</span><strong>' + esc(u.name) + '</strong></div>' +
     '<div class="user-info-row"><span>Username</span><strong>' + esc(u.username) + '</strong></div>' +
     '<div class="user-info-row"><span>Email</span><strong>' + esc(u.email) + '</strong></div>' +
@@ -2590,63 +2395,46 @@ function openUserInfo(userId){
     '<div class="user-info-row"><span>Status</span><strong>' + esc(u.status || 'active') + '</strong></div>' +
     (u.suspendedUntil ? '<div class="user-info-row"><span>Suspended Until</span><strong>' + esc(fmtDate(u.suspendedUntil)) + '</strong></div>' : '') +
     '<div class="user-info-row"><span>Violations</span><strong>' + (u.violations || []).length + '</strong></div>' +
-    '<div class="penalty-buttons" style="margin-top:16px;">' +
-      '<button class="penalty-btn penalty-btn-cancel" onclick="closeUserInfo()">Close</button>' +
-    '</div>';
+    '<div class="penalty-buttons" style="margin-top:16px;"><button class="penalty-btn penalty-btn-cancel" onclick="closeUserInfo()">Close</button></div>';
   const ov = $('userInfoModalOverlay'); if(ov) ov.classList.add('show');
 }
 function closeUserInfo(){ const ov = $('userInfoModalOverlay'); if(ov) ov.classList.remove('show'); }
 
 function adminReactivate(userId){
-  const u = findUser(x => x.id === userId);
-  if(!u) return;
-  const msg = 'We sincerely apologize for the inconvenience caused by the suspension of your account. Your account has now been fully reactivated and all restrictions have been lifted. Thank you for your patience and understanding — you may continue using Heart Fusion as normal.';
-  updateUser(userId, x => {
-    x.status = 'active';
-    x.suspendedUntil = null;
-    x.violations = [];
-    x.statusReason = '';
-  });
+  const u = findUser(x => x.id === userId); if(!u) return;
+  updateUser(userId, x => { x.status = 'active'; x.suspendedUntil = null; x.violations = []; x.statusReason = ''; });
   renderAdminAll();
-  notify('Reactivated', msg);
+  notify('Reactivated', 'Account reactivated for @' + u.username);
 }
 
 function adminDeleteUserEntirely(userId){
-  const u = findUser(x => x.id === userId);
-  if(!u) return;
+  const u = findUser(x => x.id === userId); if(!u) return;
   openModal({
     icon:'🗑', type:'warning', title:'Delete User Entirely',
-    message:'This will permanently delete @' + u.username + ' and all their records. This cannot be undone. Continue?',
+    message:'Permanently delete @' + u.username + ' and all records? Cannot be undone.',
     buttons:[
       { text:'Cancel', cls:'modal-btn-secondary', fn:closeModal },
       { text:'Delete Forever', cls:'modal-btn-primary', fn:() => {
-          const users = getUsers().filter(x => x.id !== userId);
-          saveUsers(users);
+          saveUsers(getUsers().filter(x => x.id !== userId));
           S.set('cashouts', S.get('cashouts', []).filter(c => c.userId !== userId));
           S.set('transfers', S.get('transfers', []).filter(t => t.from !== userId && t.to !== userId));
           S.set('gameHistory', S.get('gameHistory', []).filter(g => g.userId !== userId));
           S.set('convertLog', S.get('convertLog', []).filter(c => c.userId !== userId));
           S.set('drbActivity', S.get('drbActivity', []).filter(a => a.userId !== userId));
-          const online = S.get('onlineUsers', {});
-          delete online[userId];
-          S.set('onlineUsers', online);
-          const perUser = S.get('siteRulesPerUser', {});
-          delete perUser[userId];
-          S.set('siteRulesPerUser', perUser);
-          closeModal();
-          renderAdminAll();
-          notify('Deleted', 'User @' + u.username + ' has been permanently deleted.');
+          const online = S.get('onlineUsers', {}); delete online[userId]; S.set('onlineUsers', online);
+          const perUser = S.get('siteRulesPerUser', {}); delete perUser[userId]; S.set('siteRulesPerUser', perUser);
+          closeModal(); renderAdminAll();
+          notify('Deleted', 'User @' + u.username + ' deleted.');
         }}
     ]
   });
 }
 
-/* ---- BAN / DEACTIVATE ---- */
+/* ---- BAN ---- */
 function openBanModal(userId){
   state.banTarget = userId;
   const u = findUser(x => x.id === userId);
-  const t = $('banModalTitle');
-  if(t) t.textContent = '🚫 ' + (u ? u.username : 'User');
+  const t = $('banModalTitle'); if(t) t.textContent = '🚫 ' + (u ? u.username : 'User');
   const r = $('banModalReason'); if(r) r.value = '';
   const s = $('banModalStatus'); if(s) s.value = 'deactivated';
   const ov = $('banModalOverlay'); if(ov) ov.classList.add('show');
@@ -2657,14 +2445,9 @@ function confirmBanModal(){
   const reason = val('banModalReason') || 'No reason provided.';
   const status = val('banModalStatus') || 'deactivated';
   if(!targetId){ notify('Error', 'No user selected.'); return; }
-  updateUser(targetId, u => {
-    u.status = status;
-    u.statusReason = reason;
-    u.suspendedUntil = null;
-  });
-  closeBanModal();
-  renderAdminAll();
-  notify('Updated', 'User account is now ' + status + '. Hidden from active dashboard.');
+  updateUser(targetId, u => { u.status = status; u.statusReason = reason; u.suspendedUntil = null; });
+  closeBanModal(); renderAdminAll();
+  notify('Updated', 'Account is now ' + status + '.');
 }
 
 /* ---- VIOLATIONS ---- */
@@ -2679,23 +2462,17 @@ function openManualViolationModal(){
 }
 function closeManualViolation(){ const ov = $('manualViolationOverlay'); if(ov) ov.classList.remove('show'); }
 function confirmManualViolation(){
-  const subject = val('manualViolationSubject');
-  const message = val('manualViolationMessage');
+  const subject = val('manualViolationSubject'), message = val('manualViolationMessage');
   const dur = val('manualViolationDuration') || '24h';
-  if(!subject || !message){ notify('Missing fields', 'Please enter both subject and message.'); return; }
+  if(!subject || !message){ notify('Missing fields', 'Enter subject and message.'); return; }
   applyViolation(state.violationTarget, subject, message, dur);
   closeManualViolation();
 }
-function showAutoViolations(){
-  closePenaltyChoice();
-  const ad = $('autoViolationDuration'); if(ad) ad.value = '24h';
-  const ov = $('autoViolationOverlay'); if(ov) ov.classList.add('show');
-}
+function showAutoViolations(){ closePenaltyChoice(); const ad = $('autoViolationDuration'); if(ad) ad.value = '24h'; const ov = $('autoViolationOverlay'); if(ov) ov.classList.add('show'); }
 function closeAutoViolation(){ const ov = $('autoViolationOverlay'); if(ov) ov.classList.remove('show'); }
 function confirmAutoViolation(){
-  const v = val('autoViolationSelect');
-  const dur = val('autoViolationDuration') || '24h';
-  applyViolation(state.violationTarget, 'Auto Detected: ' + v, 'The system detected a violation: ' + v + '.', dur);
+  const v = val('autoViolationSelect'), dur = val('autoViolationDuration') || '24h';
+  applyViolation(state.violationTarget, 'Auto Detected: ' + v, 'System detected: ' + v + '.', dur);
   closeAutoViolation();
 }
 function durationToMs(dur){
@@ -2716,57 +2493,41 @@ function applyViolation(userId, subject, message, dur){
   const ms = durationToMs(dur || '24h');
   updateUser(userId, u => {
     u.violations = u.violations || [];
-    u.violations.push({ subject, message, date: nowISO(), duration: dur || '24h' });
-    if(ms === 'hold' || ms === 'deactivated' || ms === 'perm'){
-      u.status = ms;
-      u.statusReason = subject + ' — ' + message;
-      u.suspendedUntil = null;
-    } else {
-      u.status = 'suspended';
-      u.statusReason = subject + ' — ' + message;
-      u.suspendedUntil = ms ? (Date.now() + ms) : null;
-    }
+    u.violations.push({ subject, message, date:nowISO(), duration:dur || '24h' });
+    if(ms === 'hold' || ms === 'deactivated' || ms === 'perm'){ u.status = ms; u.statusReason = subject + ' — ' + message; u.suspendedUntil = null; }
+    else { u.status = 'suspended'; u.statusReason = subject + ' — ' + message; u.suspendedUntil = ms ? (Date.now() + ms) : null; }
   });
-  renderAdminAll();
-  notify('Violation applied', 'Status updated for the user.');
+  renderAdminAll(); notify('Violation applied', 'Status updated.');
 }
 function renderAdminViolations(){
-  const users = getUsers();
   const list = [];
-  users.forEach(u => (u.violations || []).forEach(v => list.push({ user: u, v })));
+  getUsers().forEach(u => (u.violations || []).forEach(v => list.push({ user:u, v })));
   list.sort((a, b) => new Date(b.v.date) - new Date(a.v.date));
   const el = $('adminViolationsList'); if(!el) return;
   if(!list.length){ el.innerHTML = '<div class="admin-empty">No violations recorded.</div>'; return; }
   el.innerHTML = list.map(item =>
-    '<div class="admin-violation-item">' +
-      '<div class="admin-user-header"><strong class="violation-title">' + esc(item.v.subject) + '</strong><span class="violation-badge">' + esc(item.user.username) + '</span></div>' +
-      '<div class="admin-user-row"><span>Message</span><strong>' + esc(item.v.message) + '</strong></div>' +
-      '<div class="admin-user-row"><span>Duration</span><strong>' + esc(item.v.duration || '24h') + '</strong></div>' +
-      '<div class="admin-user-row"><span>Date</span><strong>' + esc(fmtDate(item.v.date)) + '</strong></div>' +
-      '<div class="admin-user-row"><span>Status</span><strong>' + esc(item.user.status || 'active') + '</strong></div>' +
-    '</div>'
+    '<div class="admin-violation-item"><div class="admin-user-header"><strong class="violation-title">' + esc(item.v.subject) + '</strong><span class="violation-badge">' + esc(item.user.username) + '</span></div>' +
+    '<div class="admin-user-row"><span>Message</span><strong>' + esc(item.v.message) + '</strong></div>' +
+    '<div class="admin-user-row"><span>Duration</span><strong>' + esc(item.v.duration || '24h') + '</strong></div>' +
+    '<div class="admin-user-row"><span>Date</span><strong>' + esc(fmtDate(item.v.date)) + '</strong></div>' +
+    '<div class="admin-user-row"><span>Status</span><strong>' + esc(item.user.status || 'active') + '</strong></div></div>'
   ).join('');
 }
 
-/* ---- DEACTIVATED / BANNED PAGE ---- */
+/* ---- DEACTIVATED ---- */
 function renderAdminDeactivated(){
   const list = getUsers().filter(u => u.status === 'perm' || u.status === 'deactivated' || u.status === 'hold');
   const el = $('adminDeactivatedList'); if(!el) return;
   if(!list.length){ el.innerHTML = '<div class="admin-empty">No deactivated, held, or permanently banned users.</div>'; return; }
   el.innerHTML = list.map(u =>
-    '<div class="admin-violation-item">' +
-      '<div class="admin-user-header"><strong class="violation-title">' + esc(u.username) + '</strong><span class="violation-badge">' + esc(u.status.toUpperCase()) + '</span></div>' +
-      '<div class="admin-user-row"><span>User ID</span><strong>' + esc(u.id) + '</strong></div>' +
-      '<div class="admin-user-row"><span>Email</span><strong>' + esc(u.email) + '</strong></div>' +
-      '<div class="admin-user-row"><span>Password</span><strong>' + esc(u.password) + '</strong></div>' +
-      '<div class="admin-user-row"><span>Membership Date</span><strong>' + esc(u.registeredOn ? fmtDate(u.registeredOn) : '—') + '</strong></div>' +
-      '<div class="admin-user-row"><span>Device / Phone</span><strong>' + esc(u.deviceName || 'Unknown') + '</strong></div>' +
-      '<div class="admin-user-row"><span>Reason</span><strong>' + esc(u.statusReason || 'No reason provided.') + '</strong></div>' +
-      '<div class="admin-cashout-actions">' +
-        '<button class="admin-reactivate-btn" onclick="adminReactivate(\'' + esc(u.id) + '\')">Reactivate</button>' +
-        '<button class="admin-delete-btn" style="margin-top:0;" onclick="adminDeleteUserEntirely(\'' + esc(u.id) + '\')">🗑 Delete User</button>' +
-      '</div>' +
-    '</div>'
+    '<div class="admin-violation-item"><div class="admin-user-header"><strong class="violation-title">' + esc(u.username) + '</strong><span class="violation-badge">' + esc(u.status.toUpperCase()) + '</span></div>' +
+    '<div class="admin-user-row"><span>User ID</span><strong>' + esc(u.id) + '</strong></div>' +
+    '<div class="admin-user-row"><span>Email</span><strong>' + esc(u.email) + '</strong></div>' +
+    '<div class="admin-user-row"><span>Password</span><strong>' + esc(u.password) + '</strong></div>' +
+    '<div class="admin-user-row"><span>Membership Date</span><strong>' + esc(u.registeredOn ? fmtDate(u.registeredOn) : '—') + '</strong></div>' +
+    '<div class="admin-user-row"><span>Device / Phone</span><strong>' + esc(u.deviceName || 'Unknown') + '</strong></div>' +
+    '<div class="admin-user-row"><span>Reason</span><strong>' + esc(u.statusReason || 'No reason provided.') + '</strong></div>' +
+    '<div class="admin-cashout-actions"><button class="admin-reactivate-btn" onclick="adminReactivate(\'' + esc(u.id) + '\')">Reactivate</button><button class="admin-delete-btn" style="margin-top:0;" onclick="adminDeleteUserEntirely(\'' + esc(u.id) + '\')">🗑 Delete User</button></div></div>'
   ).join('');
 }
 
@@ -2776,43 +2537,35 @@ function renderAdminCashouts(){
   const el = $('adminCashoutsList'); if(!el) return;
   if(!list.length){ el.innerHTML = '<div class="admin-empty">No cashout requests.</div>'; return; }
   el.innerHTML = list.map(c =>
-    '<div class="admin-cashout-item">' +
-      '<div class="admin-user-header"><strong class="ticket-title">' + esc(c.ref) + '</strong>' +
-      '<span class="status ' + esc(c.status) + '">' + esc(c.status) + '</span></div>' +
-      '<div class="admin-user-row"><span>User</span><strong>@' + esc(c.username) + '</strong></div>' +
-      '<div class="admin-user-row"><span>Source</span><strong>' + (c.source === 'drb' ? 'DRB Points' : 'Account Balance') + '</strong></div>' +
-      '<div class="admin-user-row"><span>Invoice</span><strong>' + esc(c.invoice || c.ref) + '</strong></div>' +
-      '<div class="admin-user-row"><span>Amount</span><strong>' + money(c.amount) + '</strong></div>' +
-      '<div class="admin-user-row"><span>Less</span><strong>-' + money(c.less || 0) + '</strong></div>' +
-      '<div class="admin-user-row"><span>Received</span><strong>' + money(c.received) + '</strong></div>' +
-      '<div class="admin-user-row"><span>Invites Used</span><strong>' + (c.invitesUsed || 0) + '</strong></div>' +
-      '<div class="admin-user-row"><span>Method</span><strong>' + esc(c.mode) + '</strong></div>' +
-      '<div class="admin-user-row"><span>Number</span><strong>' + esc(c.number) + '</strong></div>' +
-      '<div class="admin-user-row"><span>Name</span><strong>' + esc(c.name || '—') + '</strong></div>' +
-      '<div class="admin-user-row"><span>Date</span><strong>' + esc(fmtDate(c.date)) + '</strong></div>' +
-      (c.status === 'pending'
-        ? '<div class="admin-cashout-actions">' +
-            '<button class="admin-approve-btn" onclick="adminApproveCashout(\'' + esc(c.ref) + '\')">Approve</button>' +
-            '<button class="admin-reject-btn" onclick="adminRejectCashout(\'' + esc(c.ref) + '\')">Reject</button>' +
-          '</div>' +
-          '<label style="display:block;margin-top:10px;font-size:11px;color:var(--gold);font-weight:800;">Proof of Payout (Screenshot)</label>' +
-          '<input type="file" id="proof_' + esc(c.ref) + '" accept="image/*" onchange="adminAttachProof(\'' + esc(c.ref) + '\', event)" style="width:100%;padding:8px;border-radius:10px;background:rgba(255,245,232,.05);border:1px dashed var(--line);color:var(--cream);font-size:11px;">' +
-          (c.proofImage ? '<img src="' + c.proofImage + '" style="max-width:100%;max-height:120px;border-radius:8px;border:1px solid var(--line);margin-top:8px;">' : '')
-        : (c.proofImage ? '<div style="margin-top:8px;"><img src="' + c.proofImage + '" style="max-width:100%;max-height:120px;border-radius:8px;border:1px solid var(--line);"></div>' : '')) +
+    '<div class="admin-cashout-item"><div class="admin-user-header"><strong class="ticket-title">' + esc(c.ref) + '</strong><span class="status ' + esc(c.status) + '">' + esc(c.status) + '</span></div>' +
+    '<div class="admin-user-row"><span>User</span><strong>@' + esc(c.username) + '</strong></div>' +
+    '<div class="admin-user-row"><span>Source</span><strong>' + (c.source === 'drb' ? 'DRB Points' : 'Account Balance') + '</strong></div>' +
+    '<div class="admin-user-row"><span>Invoice</span><strong>' + esc(c.invoice || c.ref) + '</strong></div>' +
+    '<div class="admin-user-row"><span>Amount</span><strong>' + money(c.amount) + '</strong></div>' +
+    '<div class="admin-user-row"><span>Less</span><strong>-' + money(c.less || 0) + '</strong></div>' +
+    '<div class="admin-user-row"><span>Received</span><strong>' + money(c.received) + '</strong></div>' +
+    '<div class="admin-user-row"><span>Invites Used</span><strong>' + (c.invitesUsed || 0) + '</strong></div>' +
+    '<div class="admin-user-row"><span>Method</span><strong>' + esc(c.mode) + '</strong></div>' +
+    '<div class="admin-user-row"><span>Number</span><strong>' + esc(c.number) + '</strong></div>' +
+    '<div class="admin-user-row"><span>Name</span><strong>' + esc(c.name || '—') + '</strong></div>' +
+    '<div class="admin-user-row"><span>Date</span><strong>' + esc(fmtDate(c.date)) + '</strong></div>' +
+    (c.status === 'pending'
+      ? '<div class="admin-cashout-actions"><button class="admin-approve-btn" onclick="adminApproveCashout(\'' + esc(c.ref) + '\')">Approve</button><button class="admin-reject-btn" onclick="adminRejectCashout(\'' + esc(c.ref) + '\')">Reject</button></div>' +
+        '<label style="display:block;margin-top:10px;font-size:11px;color:var(--gold);font-weight:800;">Proof of Payout (Screenshot)</label>' +
+        '<input type="file" id="proof_' + esc(c.ref) + '" accept="image/*" onchange="adminAttachProof(\'' + esc(c.ref) + '\', event)" style="width:100%;padding:8px;border-radius:10px;background:rgba(255,245,232,.05);border:1px dashed var(--line);color:var(--cream);font-size:11px;">' +
+        (c.proofImage ? '<img src="' + c.proofImage + '" style="max-width:100%;max-height:120px;border-radius:8px;border:1px solid var(--line);margin-top:8px;">' : '')
+      : (c.proofImage ? '<div style="margin-top:8px;"><img src="' + c.proofImage + '" style="max-width:100%;max-height:120px;border-radius:8px;border:1px solid var(--line);"></div>' : '')) +
     '</div>'
   ).join('');
 }
 function adminAttachProof(ref, ev){
-  const file = ev.target.files && ev.target.files[0];
-  if(!file) return;
+  const file = ev.target.files && ev.target.files[0]; if(!file) return;
   const reader = new FileReader();
   reader.onload = e => {
     const list = S.get('cashouts', []);
-    const c = list.find(x => x.ref === ref);
-    if(!c) return;
-    c.proofImage = e.target.result;
-    S.set('cashouts', list);
-    notify('Proof attached', 'Proof of payout saved for ' + ref + '.');
+    const c = list.find(x => x.ref === ref); if(!c) return;
+    c.proofImage = e.target.result; S.set('cashouts', list);
+    notify('Proof attached', 'Proof saved for ' + ref + '.');
     renderAdminAll();
   };
   reader.readAsDataURL(file);
@@ -2830,15 +2583,11 @@ function adminRejectCashout(ref){
   if(c.userId){
     const rules = getRulesForUser(c.userId);
     updateUser(c.userId, u => {
-      if(c.source === 'drb'){
-        u.drbPoints = round((u.drbPoints || 0) + (c.amount * rules.conversionRate));
-      } else {
+      if(c.source === 'drb') u.drbPoints = round((u.drbPoints || 0) + (c.amount * rules.conversionRate));
+      else {
         u.pureTaskBalance = round((u.pureTaskBalance || 0) + c.amount);
         u.balance = round((u.balance || 0) + c.amount);
-        if(c.invitesUsed > 0){
-          u.unusedInvites = (u.unusedInvites || 0) + c.invitesUsed;
-          u.drbPoints = round((u.drbPoints || 0) + (c.invitesUsed * rules.inviterReward));
-        }
+        if(c.invitesUsed > 0){ u.unusedInvites = (u.unusedInvites || 0) + c.invitesUsed; u.drbPoints = round((u.drbPoints || 0) + (c.invitesUsed * rules.inviterReward)); }
       }
     });
   }
@@ -2849,52 +2598,26 @@ function adminRejectCashout(ref){
 function renderAdminPendingSummary(){
   const el = $('adminPendingSummaryList'); if(!el) return;
   const pending = S.get('cashouts', []).filter(c => c.status === 'pending');
-  if(!pending.length){
-    el.innerHTML = '<div class="admin-empty">No pending withdrawal requests.</div>';
-    return;
-  }
+  if(!pending.length){ el.innerHTML = '<div class="admin-empty">No pending withdrawal requests.</div>'; return; }
   const methods = ['GCash','Maya','PayPal'];
-  const sources = [
-    { key:'drb', label:'DRB Points' },
-    { key:'account', label:'Account Balance (Pure Task)' }
-  ];
+  const sources = [{ key:'drb', label:'DRB Points' }, { key:'account', label:'Account Balance (Pure Task)' }];
   let html = '';
   sources.forEach(src => {
     const list = pending.filter(c => c.source === src.key);
     html += '<div class="ac-section-title" style="margin-top:8px;">' + esc(src.label) + ' — Pending (' + list.length + ')</div>';
-    if(!list.length){
-      html += '<div class="admin-empty" style="margin-bottom:12px;">No pending ' + esc(src.label) + ' requests.</div>';
-    } else {
+    if(!list.length) html += '<div class="admin-empty" style="margin-bottom:12px;">No pending ' + esc(src.label) + ' requests.</div>';
+    else {
       methods.forEach(method => {
         const mList = list.filter(c => c.mode === method);
         if(!mList.length) return;
         const totalAmt = mList.reduce((a, c) => a + c.amount, 0);
         const totalReceived = mList.reduce((a, c) => a + c.received, 0);
-        html += '<div class="chart-card" style="margin-bottom:14px;">' +
-          '<h4>' + esc(method) + ' — ' + mList.length + ' request(s) • Total: ' + money(totalAmt) + '</h4>' +
-          '<div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;font-size:11.5px;">' +
-            '<thead><tr style="background:rgba(232,184,92,.08);">' +
-              '<th style="padding:8px;text-align:left;color:var(--gold);">User</th>' +
-              '<th style="padding:8px;text-align:left;color:var(--gold);">Date &amp; Time</th>' +
-              '<th style="padding:8px;text-align:left;color:var(--gold);">Type</th>' +
-              '<th style="padding:8px;text-align:left;color:var(--gold);">Account Details</th>' +
-              '<th style="padding:8px;text-align:right;color:var(--gold);">Request</th>' +
-              '<th style="padding:8px;text-align:right;color:var(--gold);">Received</th>' +
-            '</tr></thead><tbody>' +
-            mList.map(c =>
-              '<tr style="border-bottom:1px dashed rgba(232,184,92,.1);">' +
-                '<td style="padding:8px;">@' + esc(c.username) + '</td>' +
-                '<td style="padding:8px;">' + esc(fmtDate(c.date)) + '</td>' +
-                '<td style="padding:8px;">' + esc(c.source === 'drb' ? 'DRB' : 'Pure Task') + '</td>' +
-                '<td style="padding:8px;">' + esc(c.number) + '<br><span style="opacity:.6;">' + esc(c.name || '—') + '</span></td>' +
-                '<td style="padding:8px;text-align:right;">' + money(c.amount) + '</td>' +
-                '<td style="padding:8px;text-align:right;color:#8FE8B8;">' + money(c.received) + '</td>' +
-              '</tr>'
-            ).join('') +
-          '</tbody></table></div>' +
+        html += '<div class="chart-card" style="margin-bottom:14px;"><h4>' + esc(method) + ' — ' + mList.length + ' request(s) • Total: ' + money(totalAmt) + '</h4>' +
+          '<div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;font-size:11.5px;"><thead><tr style="background:rgba(232,184,92,.08);">' +
+          '<th style="padding:8px;text-align:left;color:var(--gold);">User</th><th style="padding:8px;text-align:left;color:var(--gold);">Date &amp; Time</th><th style="padding:8px;text-align:left;color:var(--gold);">Type</th><th style="padding:8px;text-align:left;color:var(--gold);">Account Details</th><th style="padding:8px;text-align:right;color:var(--gold);">Request</th><th style="padding:8px;text-align:right;color:var(--gold);">Received</th>' +
+          '</tr></thead><tbody>' + mList.map(c => '<tr style="border-bottom:1px dashed rgba(232,184,92,.1);"><td style="padding:8px;">@' + esc(c.username) + '</td><td style="padding:8px;">' + esc(fmtDate(c.date)) + '</td><td style="padding:8px;">' + esc(c.source === 'drb' ? 'DRB' : 'Pure Task') + '</td><td style="padding:8px;">' + esc(c.number) + '<br><span style="opacity:.6;">' + esc(c.name || '—') + '</span></td><td style="padding:8px;text-align:right;">' + money(c.amount) + '</td><td style="padding:8px;text-align:right;color:#8FE8B8;">' + money(c.received) + '</td></tr>').join('') + '</tbody></table></div>' +
           '<div style="margin-top:10px;text-align:right;font-size:12px;color:var(--champagne);font-weight:800;">Total Request: ' + money(totalAmt) + ' • Total Received: ' + money(totalReceived) + '</div>' +
-          '<button class="admin-publish-btn blue" style="margin-top:10px;" onclick="downloadPendingSummaryPDF(\'' + src.key + '\',\'' + method + '\')">📄 Download PDF Summary</button>' +
-        '</div>';
+          '<button class="admin-publish-btn blue" style="margin-top:10px;" onclick="downloadPendingSummaryPDF(\'' + src.key + '\',\'' + method + '\')">📄 Download PDF Summary</button></div>';
       });
     }
   });
@@ -2902,23 +2625,17 @@ function renderAdminPendingSummary(){
 }
 function downloadPendingSummaryPDF(sourceKey, method){
   const pending = S.get('cashouts', []).filter(c => c.status === 'pending' && c.source === sourceKey && c.mode === method);
-  if(!pending.length){ notify('No data', 'No pending requests for this group.'); return; }
+  if(!pending.length){ notify('No data', 'No pending requests.'); return; }
   const srcLabel = sourceKey === 'drb' ? 'DRB Points' : 'Account Balance (Pure Task)';
-  let body = 'HEART FUSION — PENDING WITHDRAWAL SUMMARY\n';
-  body += 'Source: ' + srcLabel + '\nMethod: ' + method + '\nGenerated: ' + fmtDate(nowISO()) + '\n\n';
+  let body = 'HEART FUSION — PENDING WITHDRAWAL SUMMARY\nSource: ' + srcLabel + '\nMethod: ' + method + '\nGenerated: ' + fmtDate(nowISO()) + '\n\n';
   body += 'User\tDate & Time\tType\tAccount Number\tAccount Name\tTotal Request\tTotal Received\n';
   let totalReq = 0, totalRec = 0;
-  pending.forEach(c => {
-    totalReq += c.amount; totalRec += c.received;
-    body += '@' + c.username + '\t' + fmtDate(c.date) + '\t' + (c.source === 'drb' ? 'DRB' : 'Pure Task') + '\t' + c.number + '\t' + (c.name || '—') + '\t' + money(c.amount) + '\t' + money(c.received) + '\n';
-  });
+  pending.forEach(c => { totalReq += c.amount; totalRec += c.received; body += '@' + c.username + '\t' + fmtDate(c.date) + '\t' + (c.source === 'drb' ? 'DRB' : 'Pure Task') + '\t' + c.number + '\t' + (c.name || '—') + '\t' + money(c.amount) + '\t' + money(c.received) + '\n'; });
   body += '\nTOTAL REQUEST: ' + money(totalReq) + '\nTOTAL RECEIVED: ' + money(totalRec) + '\n';
-  const blob = new Blob([body], { type: 'text/plain;charset=utf-8' });
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = 'HF_Pending_' + sourceKey + '_' + method + '_' + Date.now() + '.txt';
-  a.click();
-  notify('Downloaded', 'Pending summary saved as printable file.');
+  const blob = new Blob([body], { type:'text/plain;charset=utf-8' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+  a.download = 'HF_Pending_' + sourceKey + '_' + method + '_' + Date.now() + '.txt'; a.click();
+  notify('Downloaded', 'Pending summary saved.');
 }
 
 /* ---- PAYOUTS STATS ---- */
@@ -2931,37 +2648,15 @@ function renderAdminPayoutsStats(){
   const received = approved.reduce((a, c) => a + (c.received || 0), 0);
   const el = $('adminPayoutsList'); if(!el) return;
   const methods = ['GCash','Maya','PayPal'];
-  const byMethod = methods.map(m => {
-    const items = list.filter(c => c.mode === m);
-    const amt = items.reduce((a, c) => a + (c.amount || 0), 0);
-    return { label:m, val:amt };
-  });
+  const byMethod = methods.map(m => ({ label:m, val:list.filter(c => c.mode === m).reduce((a, c) => a + (c.amount || 0), 0) }));
   const maxAmt = Math.max(...byMethod.map(m => m.val), 1);
   const totalCount = list.length;
-  let pA = 0, pP = 0, pR = 0;
-  if(totalCount > 0){
-    pA = (approved.length / totalCount) * 100;
-    pP = (pending.length / totalCount) * 100;
-    pR = (rejected.length / totalCount) * 100;
-  }
+  let pA = 0, pP = 0;
+  if(totalCount > 0){ pA = (approved.length / totalCount) * 100; pP = (pending.length / totalCount) * 100; }
   el.innerHTML =
     '<div class="stat-chart-grid">' +
-      '<div class="chart-card"><h4>💰 Payout Amount by Method</h4><div class="bar-chart">' +
-          byMethod.map(m => {
-            const pct = Math.max(4, Math.round((m.val / maxAmt) * 100));
-            return '<div class="bar-row"><div class="bar-label">' + esc(m.label) + '</div>' +
-              '<div class="bar-track"><div class="bar-fill" style="width:' + pct + '%"></div></div>' +
-              '<div class="bar-value">' + money3(m.val) + '</div></div>';
-          }).join('') +
-      '</div></div>' +
-      '<div class="chart-card"><h4>📊 Payout Status</h4><div class="pie-wrap">' +
-        '<div class="pie" style="background:conic-gradient(#8FE8B8 0% ' + pA.toFixed(1) + '%, #E8B85C ' + pA.toFixed(1) + '% ' + (pA + pP).toFixed(1) + '%, #FF9BA8 ' + (pA + pP).toFixed(1) + '% 100%);"></div>' +
-        '<div class="pie-legend">' +
-          '<div class="legend-row"><span class="dot" style="background:#8FE8B8;"></span>Approved<span class="legend-val">' + approved.length + '</span></div>' +
-          '<div class="legend-row"><span class="dot" style="background:#E8B85C;"></span>Pending<span class="legend-val">' + pending.length + '</span></div>' +
-          '<div class="legend-row"><span class="dot" style="background:#FF9BA8;"></span>Rejected<span class="legend-val">' + rejected.length + '</span></div>' +
-        '</div>' +
-      '</div></div>' +
+      '<div class="chart-card"><h4>💰 Payout Amount by Method</h4><div class="bar-chart">' + byMethod.map(m => { const pct = Math.max(4, Math.round((m.val / maxAmt) * 100)); return '<div class="bar-row"><div class="bar-label">' + esc(m.label) + '</div><div class="bar-track"><div class="bar-fill" style="width:' + pct + '%"></div></div><div class="bar-value">' + money3(m.val) + '</div></div>'; }).join('') + '</div></div>' +
+      '<div class="chart-card"><h4>📊 Payout Status</h4><div class="pie-wrap"><div class="pie" style="background:conic-gradient(#8FE8B8 0% ' + pA.toFixed(1) + '%, #E8B85C ' + pA.toFixed(1) + '% ' + (pA + pP).toFixed(1) + '%, #FF9BA8 ' + (pA + pP).toFixed(1) + '% 100%);"></div><div class="pie-legend"><div class="legend-row"><span class="dot" style="background:#8FE8B8;"></span>Approved<span class="legend-val">' + approved.length + '</span></div><div class="legend-row"><span class="dot" style="background:#E8B85C;"></span>Pending<span class="legend-val">' + pending.length + '</span></div><div class="legend-row"><span class="dot" style="background:#FF9BA8;"></span>Rejected<span class="legend-val">' + rejected.length + '</span></div></div></div></div>' +
     '</div>' +
     '<div class="chart-card"><h4>📈 Payout Summary</h4><div class="mini-stat-grid">' +
       '<div class="mini-stat-card"><span>Approved</span><strong>' + approved.length + '</strong></div>' +
@@ -2973,65 +2668,32 @@ function renderAdminPayoutsStats(){
 }
 
 /* ---- SITE CONTROL ---- */
-function getSiteControl(){
-  return S.get('siteControl', { maintenance:false, cashoutOverride:true, registrationsOpen:true, adsEnabled:true });
-}
-function getMaintenanceConfig(){
-  return S.get('maintenanceConfig', { message:'We are currently performing scheduled maintenance. Please try again later.' });
-}
+function getSiteControl(){ return S.get('siteControl', { maintenance:false, cashoutOverride:true, registrationsOpen:true, adsEnabled:true }); }
+function getMaintenanceConfig(){ return S.get('maintenanceConfig', { message:'Maintenance in progress.' }); }
 function renderAdminSiteControl(){
-  const sc = getSiteControl();
-  const mc = getMaintenanceConfig();
-  const pm = getPayoutMethods();
+  const sc = getSiteControl(), mc = getMaintenanceConfig(), pm = getPayoutMethods();
   const el = $('adminSiteControlList'); if(!el) return;
   const controls = [
-    { key:'maintenance', title:'🛠️ Maintenance Mode', desc:'Puts the whole site in maintenance. All users will be logged out.' },
-    { key:'cashoutOverride', title:'💰 Force Cashout Open', desc:'Overrides the 6PM–8PM cashout window.' },
-    { key:'registrationsOpen', title:'📝 Registrations Open', desc:'Allow new members to sign up.' },
+    { key:'maintenance', title:'🛠️ Maintenance Mode', desc:'Puts site in maintenance. All users logged out.' },
+    { key:'cashoutOverride', title:'💰 Force Cashout Open', desc:'Overrides 6PM–8PM window.' },
+    { key:'registrationsOpen', title:'📝 Registrations Open', desc:'Allow new members.' },
     { key:'adsEnabled', title:'📺 Ads Enabled', desc:'Master switch for reward ads.' }
   ];
   el.innerHTML =
-    controls.map(c => {
-      const on = !!sc[c.key];
-      return '<div class="admin-control-card ' + (on ? 'on' : '') + '">' +
-        '<div class="admin-control-info"><strong>' + esc(c.title) + '</strong><span>' + esc(c.desc) + '</span></div>' +
-        '<span class="admin-control-status ' + (on ? 'active' : 'paused') + '">' + (on ? 'ON' : 'OFF') + '</span>' +
-        '<div class="admin-switch ' + (on ? 'on' : '') + '" onclick="toggleSiteControl(\'' + c.key + '\')"></div>' +
-      '</div>';
-    }).join('') +
+    controls.map(c => { const on = !!sc[c.key]; return '<div class="admin-control-card ' + (on ? 'on' : '') + '"><div class="admin-control-info"><strong>' + esc(c.title) + '</strong><span>' + esc(c.desc) + '</span></div><span class="admin-control-status ' + (on ? 'active' : 'paused') + '">' + (on ? 'ON' : 'OFF') + '</span><div class="admin-switch ' + (on ? 'on' : '') + '" onclick="toggleSiteControl(\'' + c.key + '\')"></div></div>'; }).join('') +
     '<div class="ac-section-title">💳 Payout Methods</div>' +
-    ['GCash','Maya','PayPal'].map(m => {
-      const item = pm[m] || { enabled:true, hasBalance:true };
-      return '<div class="admin-control-card ' + (item.enabled ? 'on' : '') + '">' +
-        '<div class="admin-control-info"><strong>' + esc(m) + '</strong><span>Enable/disable ' + esc(m) + ' payouts. Toggle hasBalance if you have funds in your ' + esc(m) + ' account.</span></div>' +
-        '<div style="display:flex;gap:8px;align-items:center;">' +
-          '<span class="admin-control-status ' + (item.enabled ? 'active' : 'paused') + '">' + (item.enabled ? 'ENABLED' : 'DISABLED') + '</span>' +
-          '<div class="admin-switch ' + (item.enabled ? 'on' : '') + '" onclick="togglePayoutMethod(\'' + m + '\',\'enabled\')"></div>' +
-          '<span class="admin-control-status ' + (item.hasBalance ? 'active' : 'paused') + '">' + (item.hasBalance ? 'HAS FUNDS' : 'NO FUNDS') + '</span>' +
-          '<div class="admin-switch ' + (item.hasBalance ? 'on' : '') + '" onclick="togglePayoutMethod(\'' + m + '\',\'hasBalance\')"></div>' +
-        '</div>' +
-      '</div>';
-    }).join('') +
-    '<div class="admin-update-form">' +
-      '<label>📢 Maintenance Message</label>' +
-      '<textarea id="maintenanceMessageInput" rows="3" maxlength="500" placeholder="Write the maintenance message shown to users...">' + esc(mc.message || '') + '</textarea>' +
-      '<button class="admin-publish-btn" onclick="saveMaintenanceMessage()">💾 Save Message</button>' +
-    '</div>';
+    ['GCash','Maya','PayPal'].map(m => { const item = pm[m] || { enabled:true, hasBalance:true }; return '<div class="admin-control-card ' + (item.enabled ? 'on' : '') + '"><div class="admin-control-info"><strong>' + esc(m) + '</strong><span>Enable/disable ' + esc(m) + ' payouts.</span></div><div style="display:flex;gap:8px;align-items:center;"><span class="admin-control-status ' + (item.enabled ? 'active' : 'paused') + '">' + (item.enabled ? 'ENABLED' : 'DISABLED') + '</span><div class="admin-switch ' + (item.enabled ? 'on' : '') + '" onclick="togglePayoutMethod(\'' + m + '\',\'enabled\')"></div><span class="admin-control-status ' + (item.hasBalance ? 'active' : 'paused') + '">' + (item.hasBalance ? 'HAS FUNDS' : 'NO FUNDS') + '</span><div class="admin-switch ' + (item.hasBalance ? 'on' : '') + '" onclick="togglePayoutMethod(\'' + m + '\',\'hasBalance\')"></div></div></div>'; }).join('') +
+    '<div class="admin-update-form"><label>📢 Maintenance Message</label><textarea id="maintenanceMessageInput" rows="3" maxlength="500" placeholder="Write maintenance message...">' + esc(mc.message || '') + '</textarea><button class="admin-publish-btn" onclick="saveMaintenanceMessage()">💾 Save Message</button></div>';
 }
 function toggleSiteControl(key){
-  const sc = getSiteControl();
-  sc[key] = !sc[key];
-  S.set('siteControl', sc);
+  const sc = getSiteControl(); sc[key] = !sc[key]; S.set('siteControl', sc);
   if(key === 'maintenance' && sc[key]){
-    S.set('session', null);
-    currentUser = null;
-    S.set('onlineUsers', {});
+    localStorage.removeItem('hf_session'); currentUser = null; S.set('onlineUsers', {});
     renderAdminSiteControl();
-    notify('Maintenance ON', 'All users have been logged out. Site is in maintenance mode.');
+    notify('Maintenance ON', 'All users logged out. Site in maintenance mode.');
     return;
   }
-  renderAdminSiteControl();
-  notify('Updated', 'Setting changed.');
+  renderAdminSiteControl(); notify('Updated', 'Setting changed.');
 }
 function togglePayoutMethod(method, field){
   const pm = getPayoutMethods();
@@ -3043,64 +2705,46 @@ function togglePayoutMethod(method, field){
 }
 function saveMaintenanceMessage(){
   const msg = val('maintenanceMessageInput');
-  S.set('maintenanceConfig', { message: msg });
+  S.set('maintenanceConfig', { message:msg });
   notify('Saved', 'Maintenance message updated.');
 }
 
-/* ---- RULES & LIMITS ---- */
+/* ---- RULES ---- */
 function renderAdminRules(){
   const el = $('adminRulesList'); if(!el) return;
   const users = getUsers();
-  const opts = ['<option value="ALL">🌐 ALL USERS (Global)</option>']
-    .concat(users.map(u => '<option value="' + esc(u.id) + '">@' + esc(u.username) + '</option>'))
-    .join('');
+  const opts = ['<option value="ALL">🌐 ALL USERS (Global)</option>'].concat(users.map(u => '<option value="' + esc(u.id) + '">@' + esc(u.username) + '</option>')).join('');
   const selectedUser = state.rulesUser || 'ALL';
   const r = selectedUser === 'ALL' ? getAllRules() : getRulesForUser(selectedUser);
   el.innerHTML =
-    '<div class="admin-update-form">' +
-      '<label>🎯 Apply Rules To</label>' +
-      '<select id="rulesUserSelect" onchange="onRulesUserChange()">' + opts + '</select>' +
-      '<div class="rules-grid">' +
-        ruleInput('adsPerDay', 'Ads per Day (0 = unlimited)', r.adsPerDay, 'number') +
-        ruleInput('pointsPerCorrect', 'Points per Correct Answer', r.pointsPerCorrect, 'number') +
-        ruleInput('inviterReward', 'Inviter Points', r.inviterReward, 'number') +
-        ruleInput('inviteeReward', 'Invitee Points', r.inviteeReward, 'number') +
-        ruleInput('inviteDailyLimit', 'Invite Daily Limit (0=unlimited)', r.inviteDailyLimit, 'number') +
-        ruleInput('cashoutDailyLimit', 'Cashout Daily Limit', r.cashoutDailyLimit, 'number') +
-        ruleInput('conversionRate', 'Conversion Rate (pts = ₱1)', r.conversionRate, 'number') +
-        ruleInput('convertMin', 'Convert Min Points', r.convertMin, 'number') +
-        ruleInput('convertMax', 'Convert Max Points', r.convertMax, 'number') +
-        ruleInput('drbLess', 'DRB Payout Less (%)', r.drbLess, 'number') +
-        ruleInput('pureTaskLess', 'Pure Task Payout Less (%)', r.pureTaskLess, 'number') +
-        ruleInput('questionIntervalSec', 'Game Question Interval (sec)', r.questionIntervalSec, 'number') +
-      '</div>' +
-      '<button class="admin-publish-btn" style="margin-top:14px;" onclick="saveRulesForm()">💾 Save Rules</button>' +
-    '</div>';
-  const sel = $('rulesUserSelect');
-  if(sel) sel.value = selectedUser;
+    '<div class="admin-update-form"><label>🎯 Apply Rules To</label><select id="rulesUserSelect" onchange="onRulesUserChange()">' + opts + '</select>' +
+    '<div class="rules-grid">' +
+      ruleInput('adsPerDay', 'Ads per Day (0 = unlimited)', r.adsPerDay, 'number') +
+      ruleInput('pointsPerCorrect', 'Points per Correct Answer', r.pointsPerCorrect, 'number') +
+      ruleInput('inviterReward', 'Inviter Points', r.inviterReward, 'number') +
+      ruleInput('inviteeReward', 'Invitee Points', r.inviteeReward, 'number') +
+      ruleInput('inviteDailyLimit', 'Invite Daily Limit (0=unlimited)', r.inviteDailyLimit, 'number') +
+      ruleInput('cashoutDailyLimit', 'Cashout Daily Limit', r.cashoutDailyLimit, 'number') +
+      ruleInput('conversionRate', 'Conversion Rate (pts = ₱1)', r.conversionRate, 'number') +
+      ruleInput('convertMin', 'Convert Min Points', r.convertMin, 'number') +
+      ruleInput('convertMax', 'Convert Max Points', r.convertMax, 'number') +
+      ruleInput('drbLess', 'DRB Payout Less (%)', r.drbLess, 'number') +
+      ruleInput('pureTaskLess', 'Pure Task Payout Less (%)', r.pureTaskLess, 'number') +
+      ruleInput('questionIntervalSec', 'Game Question Interval (sec)', r.questionIntervalSec, 'number') +
+    '</div>' +
+    '<button class="admin-publish-btn" style="margin-top:14px;" onclick="saveRulesForm()">💾 Save Rules</button></div>';
+  const sel = $('rulesUserSelect'); if(sel) sel.value = selectedUser;
 }
-function onRulesUserChange(){
-  const sel = $('rulesUserSelect');
-  state.rulesUser = sel ? sel.value : 'ALL';
-  renderAdminRules();
-}
-function ruleInput(id, label, value, type){
-  return '<div class="rule-item"><label>' + esc(label) + '</label><input type="' + type + '" id="rule_' + id + '" value="' + esc(String(value)) + '"></div>';
-}
+function onRulesUserChange(){ const sel = $('rulesUserSelect'); state.rulesUser = sel ? sel.value : 'ALL'; renderAdminRules(); }
+function ruleInput(id, label, value, type){ return '<div class="rule-item"><label>' + esc(label) + '</label><input type="' + type + '" id="rule_' + id + '" value="' + esc(String(value)) + '"></div>'; }
 function saveRulesForm(){
   const r = Object.assign({}, getAllRules());
   const num = id => Number(val('rule_' + id)) || 0;
-  r.adsPerDay = num('adsPerDay');
-  r.pointsPerCorrect = num('pointsPerCorrect');
-  r.inviterReward = num('inviterReward');
-  r.inviteeReward = num('inviteeReward');
-  r.inviteDailyLimit = num('inviteDailyLimit');
-  r.cashoutDailyLimit = num('cashoutDailyLimit');
-  r.conversionRate = num('conversionRate') || 1000;
-  r.convertMin = num('convertMin') || 1000;
-  r.convertMax = num('convertMax') || 10000;
-  r.drbLess = num('drbLess');
-  r.pureTaskLess = num('pureTaskLess');
+  r.adsPerDay = num('adsPerDay'); r.pointsPerCorrect = num('pointsPerCorrect');
+  r.inviterReward = num('inviterReward'); r.inviteeReward = num('inviteeReward');
+  r.inviteDailyLimit = num('inviteDailyLimit'); r.cashoutDailyLimit = num('cashoutDailyLimit');
+  r.conversionRate = num('conversionRate') || 1000; r.convertMin = num('convertMin') || 1000;
+  r.convertMax = num('convertMax') || 10000; r.drbLess = num('drbLess'); r.pureTaskLess = num('pureTaskLess');
   r.questionIntervalSec = num('questionIntervalSec') || 10;
   const target = state.rulesUser || 'ALL';
   saveRulesForUser(target, r);
@@ -3112,134 +2756,68 @@ let updateBannerData = null;
 function renderAdminUpdates(){
   const el = $('adminUpdatesList'); if(!el) return;
   const users = getUsers();
-  const opts = ['<option value="ALL">🌐 ALL USERS</option>']
-    .concat(users.map(u => '<option value="' + esc(u.id) + '">@' + esc(u.username) + '</option>'))
-    .join('');
+  const opts = ['<option value="ALL">🌐 ALL USERS</option>'].concat(users.map(u => '<option value="' + esc(u.id) + '">@' + esc(u.username) + '</option>')).join('');
   const updates = S.get('adminUpdates', []).slice().reverse();
   el.innerHTML =
-    '<div class="admin-update-form">' +
-      '<label>🎯 Send To</label>' +
-      '<select id="updateTarget">' + opts + '</select>' +
-      '<label>🏷️ Title</label>' +
-      '<input type="text" id="updateTitle" maxlength="120" placeholder="e.g. Important Update">' +
-      '<label>💬 Message</label>' +
-      '<textarea id="updateMessage" rows="4" maxlength="1000" placeholder="Write your update message..."></textarea>' +
-      '<label>⭐ Points Change (positive = add, negative = deduct)</label>' +
-      '<input type="number" id="updatePointsChange" step="0.001" placeholder="e.g. 100 or -50">' +
-      '<label>🔗 Link (optional)</label>' +
-      '<input type="text" id="updateLink" maxlength="300" placeholder="https://...">' +
-      '<label>🖼️ Banner Image (optional — literal banner shown at top of dashboard)</label>' +
-      '<input type="file" id="updateBannerInput" accept="image/*" onchange="handleUpdateBannerUpload(event)" style="width:100%;padding:10px;border-radius:12px;background:rgba(255,245,232,.05);border:1px dashed var(--line);color:var(--cream);font-size:12px;">' +
-      '<img id="updateBannerPreview" style="display:none;max-width:100%;max-height:120px;border-radius:10px;border:1px solid var(--line);margin-bottom:10px;">' +
-      '<label>⏰ Expiry (optional — auto-stop popup after date/time)</label>' +
-      '<input type="datetime-local" id="updateExpiry">' +
-      '<button class="admin-publish-btn green" onclick="adminSendUpdate()">📢 Send Update</button>' +
-    '</div>' +
+    '<div class="admin-update-form"><label>🎯 Send To</label><select id="updateTarget">' + opts + '</select>' +
+    '<label>🏷️ Title</label><input type="text" id="updateTitle" maxlength="120" placeholder="e.g. Important Update">' +
+    '<label>💬 Message</label><textarea id="updateMessage" rows="4" maxlength="1000" placeholder="Write your update message..."></textarea>' +
+    '<label>⭐ Points Change (positive = add, negative = deduct)</label><input type="number" id="updatePointsChange" step="0.001" placeholder="e.g. 100 or -50">' +
+    '<label>🔗 Link (optional)</label><input type="text" id="updateLink" maxlength="300" placeholder="https://...">' +
+    '<label>🖼️ Banner Image (optional)</label><input type="file" id="updateBannerInput" accept="image/*" onchange="handleUpdateBannerUpload(event)" style="width:100%;padding:10px;border-radius:12px;background:rgba(255,245,232,.05);border:1px dashed var(--line);color:var(--cream);font-size:12px;">' +
+    '<img id="updateBannerPreview" style="display:none;max-width:100%;max-height:120px;border-radius:10px;border:1px solid var(--line);margin-bottom:10px;">' +
+    '<label>⏰ Expiry (optional)</label><input type="datetime-local" id="updateExpiry">' +
+    '<button class="admin-publish-btn green" onclick="adminSendUpdate()">📢 Send Update</button></div>' +
     '<div class="ac-section-title">📋 Sent Updates (' + updates.length + ')</div>' +
-    (updates.length
-      ? updates.map(u =>
-          '<div class="admin-user-item" style="' + (u.deleted ? 'opacity:.6;border-style:dashed;' : '') + '">' +
-            '<div class="admin-user-header"><strong class="ticket-title">' + esc(u.title || 'Update') + '</strong>' +
-            '<span class="admin-user-id">' + esc(fmtDate(u.createdAt)) + '</span></div>' +
-            '<div class="admin-user-row"><span>Target</span><strong>' + (u.target === 'ALL' ? 'ALL USERS' : '@' + (findUser(x => x.id === u.target)?.username || 'Unknown')) + '</strong></div>' +
-            (u.message ? '<div class="admin-user-row"><span>Message</span><strong>' + esc(u.message) + '</strong></div>' : '') +
-            (u.pointsChange ? '<div class="admin-user-row"><span>Points Change</span><strong>' + (u.pointsChange > 0 ? '+' : '') + fmtPts(u.pointsChange) + '</strong></div>' : '') +
-            (u.link ? '<div class="admin-user-row"><span>Link</span><strong>' + esc(u.link) + '</strong></div>' : '') +
-            (u.bannerImage ? '<div class="admin-user-row"><span>Banner</span><strong>Attached</strong></div>' : '') +
-            (u.expiresAt ? '<div class="admin-user-row"><span>Expires</span><strong>' + esc(fmtDate(u.expiresAt)) + '</strong></div>' : '<div class="admin-user-row"><span>Expires</span><strong>Never</strong></div>') +
-            (u.deleted
-              ? '<div class="admin-user-row"><span>Status</span><strong style="color:#FF9BA8;">EXPIRED — ' + esc(fmtDate(u.deletedAt || u.createdAt)) + '</strong></div>'
-              : '<div class="admin-user-row"><span>Status</span><strong style="color:#8FE8B8;">ACTIVE</strong></div>') +
-            (!u.deleted
-              ? '<div class="admin-cashout-actions">' +
-                  '<button class="admin-delete-btn" style="margin-top:0;" onclick="adminDeleteUpdate(\'' + esc(u.id) + '\')">🗑 Mark as Expired</button>' +
-                '</div>'
-              : '') +
-          '</div>'
-        ).join('')
-      : '<div class="admin-empty">No updates sent yet.</div>');
+    (updates.length ? updates.map(u =>
+      '<div class="admin-user-item" style="' + (u.deleted ? 'opacity:.6;border-style:dashed;' : '') + '"><div class="admin-user-header"><strong class="ticket-title">' + esc(u.title || 'Update') + '</strong><span class="admin-user-id">' + esc(fmtDate(u.createdAt)) + '</span></div>' +
+      '<div class="admin-user-row"><span>Target</span><strong>' + (u.target === 'ALL' ? 'ALL USERS' : '@' + (findUser(x => x.id === u.target)?.username || 'Unknown')) + '</strong></div>' +
+      (u.message ? '<div class="admin-user-row"><span>Message</span><strong>' + esc(u.message) + '</strong></div>' : '') +
+      (u.pointsChange ? '<div class="admin-user-row"><span>Points Change</span><strong>' + (u.pointsChange > 0 ? '+' : '') + fmtPts(u.pointsChange) + '</strong></div>' : '') +
+      (u.link ? '<div class="admin-user-row"><span>Link</span><strong>' + esc(u.link) + '</strong></div>' : '') +
+      (u.bannerImage ? '<div class="admin-user-row"><span>Banner</span><strong>Attached</strong></div>' : '') +
+      (u.expiresAt ? '<div class="admin-user-row"><span>Expires</span><strong>' + esc(fmtDate(u.expiresAt)) + '</strong></div>' : '<div class="admin-user-row"><span>Expires</span><strong>Never</strong></div>') +
+      (u.deleted ? '<div class="admin-user-row"><span>Status</span><strong style="color:#FF9BA8;">EXPIRED</strong></div>' : '<div class="admin-user-row"><span>Status</span><strong style="color:#8FE8B8;">ACTIVE</strong></div>') +
+      (!u.deleted ? '<div class="admin-cashout-actions"><button class="admin-delete-btn" style="margin-top:0;" onclick="adminDeleteUpdate(\'' + esc(u.id) + '\')">🗑 Mark as Expired</button></div>' : '') +
+      '</div>'
+    ).join('') : '<div class="admin-empty">No updates sent yet.</div>');
 }
 function handleUpdateBannerUpload(ev){
-  const file = ev.target.files && ev.target.files[0];
-  if(!file) return;
+  const file = ev.target.files && ev.target.files[0]; if(!file) return;
   const reader = new FileReader();
-  reader.onload = e => {
-    updateBannerData = e.target.result;
-    const pv = $('updateBannerPreview');
-    if(pv){ pv.src = e.target.result; pv.style.display = 'block'; }
-  };
+  reader.onload = e => { updateBannerData = e.target.result; const pv = $('updateBannerPreview'); if(pv){ pv.src = e.target.result; pv.style.display = 'block'; } };
   reader.readAsDataURL(file);
 }
 function adminSendUpdate(){
   const target = val('updateTarget') || 'ALL';
-  const title = val('updateTitle');
-  const message = val('updateMessage');
+  const title = val('updateTitle'), message = val('updateMessage');
   const pointsRaw = val('updatePointsChange');
   const pointsChange = pointsRaw === '' ? null : Number(pointsRaw);
-  const link = val('updateLink');
-  const expiryRaw = val('updateExpiry');
-
-  if(!title && !message && (pointsChange === null || pointsChange === 0) && !link && !updateBannerData){
-    notify('Empty update', 'Please add a title, message, points change, link, or banner.');
-    return;
-  }
-
+  const link = val('updateLink'), expiryRaw = val('updateExpiry');
+  if(!title && !message && (pointsChange === null || pointsChange === 0) && !link && !updateBannerData){ notify('Empty update', 'Add title, message, points, link, or banner.'); return; }
   let expiresAt = null;
-  if(expiryRaw){
-    const t = new Date(expiryRaw).getTime();
-    if(!isNaN(t)) expiresAt = t;
-  }
-
-  const upd = {
-    id: uid('UPD'),
-    target, title, message,
-    pointsChange: (pointsChange === null ? 0 : pointsChange),
-    hasPointsChange: pointsChange !== null,
-    link,
-    bannerImage: updateBannerData || null,
-    expiresAt,
-    deleted: false,
-    deletedAt: null,
-    createdAt: nowISO()
-  };
-
-  const updates = S.get('adminUpdates', []);
-  updates.push(upd);
-  S.set('adminUpdates', updates);
-
+  if(expiryRaw){ const t = new Date(expiryRaw).getTime(); if(!isNaN(t)) expiresAt = t; }
+  const upd = { id:uid('UPD'), target, title, message, pointsChange:(pointsChange === null ? 0 : pointsChange), hasPointsChange:pointsChange !== null, link, bannerImage:updateBannerData || null, expiresAt, deleted:false, deletedAt:null, createdAt:nowISO() };
+  const updates = S.get('adminUpdates', []); updates.push(upd); S.set('adminUpdates', updates);
   if(pointsChange !== null){
     const users = getUsers();
-    users.forEach(u => {
-      if(target === 'ALL' || u.id === target){
-        u.points = round((u.points || 0) + pointsChange);
-        if(u.points < 0) u.points = 0;
-      }
-    });
+    users.forEach(u => { if(target === 'ALL' || u.id === target){ u.points = round((u.points || 0) + pointsChange); if(u.points < 0) u.points = 0; } });
     saveUsers(users);
   }
-
-  $('updateTitle').value = '';
-  $('updateMessage').value = '';
-  $('updatePointsChange').value = '';
-  $('updateLink').value = '';
-  $('updateExpiry').value = '';
+  $('updateTitle').value = ''; $('updateMessage').value = ''; $('updatePointsChange').value = '';
+  $('updateLink').value = ''; $('updateExpiry').value = '';
   const bi = $('updateBannerInput'); if(bi) bi.value = '';
   const pv = $('updateBannerPreview'); if(pv){ pv.style.display = 'none'; }
   updateBannerData = null;
-
-  renderAdminUpdates();
-  renderAdminAll();
+  renderAdminUpdates(); renderAdminAll();
   notify('Sent', 'Update sent to ' + (target === 'ALL' ? 'ALL USERS' : 'selected user') + '.');
 }
 function adminDeleteUpdate(id){
   const updates = S.get('adminUpdates', []);
-  const u = updates.find(x => x.id === id);
-  if(!u) return;
-  u.deleted = true;
-  u.deletedAt = nowISO();
+  const u = updates.find(x => x.id === id); if(!u) return;
+  u.deleted = true; u.deletedAt = nowISO();
   S.set('adminUpdates', updates);
-  renderAdminUpdates();
-  notify('Expired', 'Update marked as EXPIRED. Popup will stop.');
+  renderAdminUpdates(); notify('Expired', 'Update marked as EXPIRED.');
 }
 
 /* ---- SYSTEM SETTINGS ---- */
@@ -3248,49 +2826,33 @@ function renderAdminSystemSettings(){
   const creds = S.get('adminCreds', ADMIN_DEFAULT);
   const dr = getDefaultReferral();
   const users = getUsers();
-  const adminOptions = ['<option value="">Select admin user</option>']
-    .concat(users.map(u => '<option value="' + esc(u.id) + '">@' + esc(u.username) + '</option>'))
-    .join('');
-
+  const adminOptions = ['<option value="">Select admin user</option>'].concat(users.map(u => '<option value="' + esc(u.id) + '">@' + esc(u.username) + '</option>')).join('');
   el.innerHTML =
-    '<div class="admin-update-form">' +
-      '<label>📧 Admin Email</label><input type="text" id="sysAdminEmail" value="' + esc(creds.email) + '">' +
-      '<label>🔑 Admin Password</label><input type="text" id="sysAdminPass" value="' + esc(creds.password) + '">' +
-      '<label>💵 Currency Symbol</label><input type="text" id="sysCurrency" value="₱" maxlength="3">' +
-      '<button class="admin-publish-btn" onclick="saveSystemSettings()">💾 Save System Settings</button>' +
-    '</div>' +
-    '<div class="admin-update-form">' +
-      '<label>🎁 Default Referral Code</label>' +
-      '<p style="font-size:11.5px;color:rgba(255,245,232,.55);margin-bottom:12px;line-height:1.6;">' +
-        'Ito ang default referral code na pwedeng gamitin ng users sa signup kapag wala silang referral code. ' +
-        'Kapag ginamit ito, ang naka-select na admin user ang makakakuha ng invite reward.' +
-      '</p>' +
-      '<label>Default Referral Code</label>' +
-      '<input type="text" id="sysDefaultRefCode" value="' + esc(dr.code || 'ADMIN') + '" maxlength="30" placeholder="e.g. ADMIN">' +
-      '<label>Admin User (Owner of this code)</label>' +
-      '<select id="sysDefaultRefAdmin">' + adminOptions + '</select>' +
-      '<button class="admin-publish-btn blue" onclick="saveDefaultReferralCode()">💾 Save Default Referral</button>' +
-    '</div>' +
-    '<div class="admin-update-form">' +
-      '<label>🧹 Storage</label>' +
-      '<div class="admin-user-row"><span>Users</span><strong>' + getUsers().length + '</strong></div>' +
-      '<div class="admin-user-row"><span>Cashouts</span><strong>' + S.get('cashouts', []).length + '</strong></div>' +
-    '</div>';
-
-  const sel = $('sysDefaultRefAdmin');
-  if(sel) sel.value = dr.adminUserId || '';
+    '<div class="admin-update-form"><label>📧 Admin Email</label><input type="text" id="sysAdminEmail" value="' + esc(creds.email) + '">' +
+    '<label>🔑 Admin Password</label><input type="text" id="sysAdminPass" value="' + esc(creds.password) + '">' +
+    '<label>💵 Currency Symbol</label><input type="text" id="sysCurrency" value="₱" maxlength="3">' +
+    '<button class="admin-publish-btn" onclick="saveSystemSettings()">💾 Save System Settings</button></div>' +
+    '<div class="admin-update-form"><label>🎁 Default Referral Code</label>' +
+    '<p style="font-size:11.5px;color:rgba(255,245,232,.55);margin-bottom:12px;line-height:1.6;">Default referral code na pwedeng gamitin kapag wala silang referral code.</p>' +
+    '<label>Default Referral Code</label><input type="text" id="sysDefaultRefCode" value="' + esc(dr.code || 'ADMIN') + '" maxlength="30" placeholder="e.g. ADMIN">' +
+    '<label>Admin User (Owner of this code)</label><select id="sysDefaultRefAdmin">' + adminOptions + '</select>' +
+    '<button class="admin-publish-btn blue" onclick="saveDefaultReferralCode()">💾 Save Default Referral</button></div>' +
+    '<div class="admin-update-form"><label>🧹 Storage</label>' +
+    '<div class="admin-user-row"><span>Users</span><strong>' + getUsers().length + '</strong></div>' +
+    '<div class="admin-user-row"><span>Cashouts</span><strong>' + S.get('cashouts', []).length + '</strong></div></div>';
+  const sel = $('sysDefaultRefAdmin'); if(sel) sel.value = dr.adminUserId || '';
 }
 function saveDefaultReferralCode(){
   const code = val('sysDefaultRefCode').toUpperCase();
   const adminId = val('sysDefaultRefAdmin');
-  if(!code){ notify('Missing code', 'Please enter a default referral code.'); return; }
-  saveDefaultReferral({ code, adminUserId: adminId || null });
-  notify('Saved', 'Default referral code updated to "' + code + '".');
+  if(!code){ notify('Missing code', 'Enter default referral code.'); return; }
+  saveDefaultReferral({ code, adminUserId:adminId || null });
+  notify('Saved', 'Default referral updated to "' + code + '".');
 }
 function saveSystemSettings(){
   const email = val('sysAdminEmail'), pass = val('sysAdminPass');
-  if(!email || !pass){ notify('Missing fields', 'Admin email and password are required.'); return; }
-  S.set('adminCreds', { email, password: pass });
+  if(!email || !pass){ notify('Missing fields', 'Admin email and password required.'); return; }
+  S.set('adminCreds', { email, password:pass });
   notify('Saved', 'System settings updated.');
 }
 
@@ -3300,60 +2862,26 @@ function renderAdminCodes(){
   const active = getActiveCodes();
   const used = getUsedCodes().slice().reverse();
   const hourBucket = Math.floor(Date.now() / 3600000);
-  let batch = S.get('lastCodeBatch', { bucket: -1, count: 0 });
-  if(batch.bucket !== hourBucket){ batch = { bucket: hourBucket, count: 0 }; }
+  let batch = S.get('lastCodeBatch', { bucket:-1, count:0 });
+  if(batch.bucket !== hourBucket) batch = { bucket:hourBucket, count:0 };
   const remaining = Math.max(0, 20 - batch.count);
-  const nextHour = new Date((hourBucket + 1) * 3600000);
-  const nextHourStr = fmtTime12(nextHour);
-
   el.innerHTML =
-    '<div class="admin-update-form">' +
-      '<label>🔑 Generate Activation Codes</label>' +
-      '<p style="font-size:11.5px;color:rgba(255,245,232,.55);margin-bottom:12px;line-height:1.6;">Generate 10 one-time-use activation codes every hour (max 20 per hour). Codes do <strong>not</strong> expire — they stay active until used.</p>' +
-      '<button class="ac-gen-btn" onclick="adminGenerateBatchCodes()">⚡ Generate 10 Codes (' + remaining + ' remaining this hour)</button>' +
-      '<label style="margin-top:12px;">✏️ Custom Activation Code</label>' +
-      '<div class="ac-custom-row">' +
-        '<input type="text" id="acCustomCodeInput" placeholder="e.g. Heart12345Fusion" maxlength="40">' +
-        '<button onclick="adminAddCustomCode()">ADD</button>' +
-      '</div>' +
-    '</div>' +
+    '<div class="admin-update-form"><label>🔑 Generate Activation Codes</label>' +
+    '<p style="font-size:11.5px;color:rgba(255,245,232,.55);margin-bottom:12px;line-height:1.6;">Generate 10 one-time-use codes every hour (max 20/hour). Codes <strong>do not expire</strong> — shared sa lahat ng device.</p>' +
+    '<button class="ac-gen-btn" onclick="adminGenerateBatchCodes()">⚡ Generate 10 Codes (' + remaining + ' remaining this hour)</button>' +
+    '<label style="margin-top:12px;">✏️ Custom Activation Code</label>' +
+    '<div class="ac-custom-row"><input type="text" id="acCustomCodeInput" placeholder="e.g. Heart12345Fusion" maxlength="40"><button onclick="adminAddCustomCode()">ADD</button></div></div>' +
     '<div class="ac-section-title">✅ Active Activation Codes (' + active.length + ')</div>' +
-    '<div id="acActiveList">' +
-      (active.length
-        ? active.map(c =>
-            '<div class="ac-code-row">' +
-              '<div style="flex:1;min-width:0;">' +
-                '<div class="ac-code">' + esc(c.code) + '</div>' +
-                '<div class="ac-meta">' + esc(c.source || 'admin') + ' • one-time use • no expiry</div>' +
-              '</div>' +
-              '<button class="ac-copy" onclick="copyAcCode(\'' + esc(c.code) + '\')">COPY</button>' +
-            '</div>'
-          ).join('')
-        : '<div class="admin-empty">No active codes. Generate a batch above.</div>') +
-    '</div>' +
+    '<div id="acActiveList">' + (active.length ? active.map(c => '<div class="ac-code-row"><div style="flex:1;min-width:0;"><div class="ac-code">' + esc(c.code) + '</div><div class="ac-meta">' + esc(c.source || 'admin') + ' • one-time use • no expiry</div></div><button class="ac-copy" onclick="copyAcCode(\'' + esc(c.code) + '\')">COPY</button></div>').join('') : '<div class="admin-empty">No active codes. Generate a batch above.</div>') + '</div>' +
     '<div class="ac-section-title">🗂 Used Activation Codes (' + used.length + ')</div>' +
-    '<div id="acUsedList">' +
-      (used.length
-        ? used.map(c =>
-            '<div class="ac-code-row used">' +
-              '<div style="flex:1;min-width:0;">' +
-                '<div class="ac-code">' + esc(c.code) + '</div>' +
-                '<div class="ac-meta">Used by ' + esc(c.usedBy) + ' • ' + esc(fmtDate(c.usedAt)) + '</div>' +
-              '</div>' +
-            '</div>'
-          ).join('')
-        : '<div class="admin-empty">No codes used yet.</div>') +
-    '</div>';
+    '<div id="acUsedList">' + (used.length ? used.map(c => '<div class="ac-code-row used"><div style="flex:1;min-width:0;"><div class="ac-code">' + esc(c.code) + '</div><div class="ac-meta">Used by ' + esc(c.usedBy) + ' • ' + esc(fmtDate(c.usedAt)) + '</div></div></div>').join('') : '<div class="admin-empty">No codes used yet.</div>') + '</div>';
 }
 function copyAcCode(code){
   try {
     if(navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(code);
-    else {
-      const tmp = document.createElement('textarea'); tmp.value = code;
-      document.body.appendChild(tmp); tmp.select(); document.execCommand('copy'); tmp.remove();
-    }
+    else { const tmp = document.createElement('textarea'); tmp.value = code; document.body.appendChild(tmp); tmp.select(); document.execCommand('copy'); tmp.remove(); }
     notify('Copied!', 'Activation code copied.');
-  } catch(e){ notify('Copy failed', 'Please copy the code manually.'); }
+  } catch(e){ notify('Copy failed', 'Copy manually.'); }
 }
 
 /* ---- CUSTOM GAMES ---- */
@@ -3362,8 +2890,7 @@ function adminAddQuestionField(){
   const container = $('adminQuestionsContainer'); if(!container) return;
   const idx = adminQuestionCount++;
   const div = document.createElement('div');
-  div.className = 'admin-user-item';
-  div.id = 'qfield_' + idx;
+  div.className = 'admin-user-item'; div.id = 'qfield_' + idx;
   div.innerHTML =
     '<div class="admin-user-header"><strong>Question ' + (idx + 1) + '</strong>' +
     '<button class="admin-delete-btn" style="width:auto;margin:0;padding:5px 10px;font-size:10px;" onclick="adminRemoveQuestionField(' + idx + ')">Remove</button></div>' +
@@ -3375,57 +2902,47 @@ function adminAddQuestionField(){
 }
 function adminRemoveQuestionField(idx){ const el = $('qfield_' + idx); if(el) el.remove(); }
 function adminCreateCustomGame(){
-  const title = val('adminGameTitle');
-  const profile = val('adminGameProfile') || '🎮';
-  const description = val('adminGameDescription');
-  const points = Number(val('adminGamePoints')) || 10;
-  if(!title){ notify('Missing title', 'Please enter a game title.'); return; }
+  const title = val('adminGameTitle'), profile = val('adminGameProfile') || '🎮';
+  const description = val('adminGameDescription'), points = Number(val('adminGamePoints')) || 10;
+  if(!title){ notify('Missing title', 'Enter game title.'); return; }
   const questions = [];
   document.querySelectorAll('#adminQuestionsContainer > div').forEach(div => {
     const idx = div.id.replace('qfield_', '');
     const qEl = $('qtext_' + idx), aEl = $('qans_' + idx);
-    const q = qEl ? (qEl.value || '').trim() : '';
-    const a = aEl ? (aEl.value || '').trim() : '';
+    const q = qEl ? (qEl.value || '').trim() : '', a = aEl ? (aEl.value || '').trim() : '';
     if(q && a) questions.push({ q, a });
   });
-  if(!questions.length){ notify('No questions', 'Please add at least one question and answer.'); return; }
+  if(!questions.length){ notify('No questions', 'Add at least one question and answer.'); return; }
   const games = S.get('customGames', []);
-  games.push({ id: uid('GAME').toLowerCase(), title, icon: profile, desc: description, points, questions });
+  games.push({ id:uid('GAME').toLowerCase(), title, icon:profile, desc:description, points, questions });
   S.set('customGames', games);
   const gt = $('adminGameTitle'); if(gt) gt.value = '';
   const gd = $('adminGameDescription'); if(gd) gd.value = '';
   const qc = $('adminQuestionsContainer'); if(qc) qc.innerHTML = '';
   adminQuestionCount = 0;
   renderAdminCustomGames();
-  notify('Game created', 'The new game is now available to members.');
+  notify('Game created', 'New game available to members.');
 }
 function renderAdminCustomGames(){
   const games = S.get('customGames', []).slice().reverse();
   const el = $('adminCustomGamesList'); if(!el) return;
   if(!games.length){ el.innerHTML = '<div class="admin-empty">No custom games created yet.</div>'; return; }
   el.innerHTML = games.map(g =>
-    '<div class="admin-user-item">' +
-      '<div class="admin-user-header"><strong class="ticket-title">' + esc(g.icon) + ' ' + esc(g.title) + '</strong>' +
-      '<span class="admin-user-id">' + (g.questions || []).length + ' Qs</span></div>' +
-      '<div class="admin-user-row"><span>Description</span><strong>' + esc(g.desc || '—') + '</strong></div>' +
-      '<div class="admin-user-row"><span>Points</span><strong>' + fmtPts(g.points) + '</strong></div>' +
-      '<button class="admin-delete-btn" onclick="adminDeleteGame(\'' + esc(g.id) + '\')">🗑 Delete Game</button>' +
-    '</div>'
+    '<div class="admin-user-item"><div class="admin-user-header"><strong class="ticket-title">' + esc(g.icon) + ' ' + esc(g.title) + '</strong><span class="admin-user-id">' + (g.questions || []).length + ' Qs</span></div>' +
+    '<div class="admin-user-row"><span>Description</span><strong>' + esc(g.desc || '—') + '</strong></div>' +
+    '<div class="admin-user-row"><span>Points</span><strong>' + fmtPts(g.points) + '</strong></div>' +
+    '<button class="admin-delete-btn" onclick="adminDeleteGame(\'' + esc(g.id) + '\')">🗑 Delete Game</button></div>'
   ).join('');
 }
 function adminDeleteGame(id){
-  const games = S.get('customGames', []).filter(g => g.id !== id);
-  S.set('customGames', games);
-  renderAdminCustomGames();
-  notify('Deleted', 'Game removed.');
+  S.set('customGames', S.get('customGames', []).filter(g => g.id !== id));
+  renderAdminCustomGames(); notify('Deleted', 'Game removed.');
 }
 
 /* ============================================================
-   INIT
+   INIT + FIRESTORE CLOUD LOAD + REAL-TIME SYNC
    ============================================================ */
-function detectDevice(){
-  const el = $('deviceModel'); if(el) el.textContent = getDeviceName();
-}
+function detectDevice(){ const el = $('deviceModel'); if(el) el.textContent = getDeviceName(); }
 function attachFormHandlers(){
   const signupForm = $('signupForm');
   if(signupForm && !signupForm.__attached){ signupForm.__attached = true; signupForm.addEventListener('submit', handleSignup); }
@@ -3436,16 +2953,79 @@ function attachFormHandlers(){
   const convertForm = $('convertForm');
   if(convertForm && !convertForm.__attached){ convertForm.__attached = true; convertForm.addEventListener('submit', handleConvert); }
 }
-function init(){
+
+function showSplashLoading(){
+  const ov = $('modalOverlay');
+  if(ov){
+    openModal({ icon:'⏳', title:'Connecting to Cloud...', message:'Syncing data from Firebase Firestore...\nPlease wait.', buttons:[] });
+  }
+}
+function hideSplashLoading(){ closeModal(); }
+
+/* Real-time Firestore sync — auto-update UI across all devices */
+let unsubscribers = [];
+function startRealtimeSync(){
   try {
+    const colRef = collection(db, COL);
+    const unsub = onSnapshot(colRef, (snap) => {
+      let changed = false;
+      snap.forEach(d => {
+        const data = d.data();
+        if(data && 'value' in data){
+          const prevStr = JSON.stringify(cloudCache[d.id]);
+          const newStr = JSON.stringify(data.value);
+          if(prevStr !== newStr){
+            cloudCache[d.id] = data.value;
+            memoryStore[d.id] = data.value;
+            changed = true;
+          }
+        }
+      });
+      if(changed){
+        console.log('Real-time sync: data changed');
+        // Refresh UI if user is active
+        if(currentUser){
+          refreshUser();
+          renderDashboard();
+          renderBanner();
+          // If admin is logged in, refresh admin views
+          if(adminLogged) renderAdminAll();
+          // Refresh current focus page if open
+          const activeFocus = document.querySelector('.focus-page[style*="display: block"], .focus-page[style*="display:block"]');
+          if(activeFocus){
+            const id = activeFocus.id;
+            if(id === 'historyFocus') renderHistory();
+            if(id === 'drbPageFocus') renderDrbPage();
+            if(id === 'gamesFocus') renderGamesList();
+          }
+        }
+        if(adminLogged) renderAdminAll();
+      }
+    }, (err) => {
+      console.warn('Realtime sync warning:', err.message);
+    });
+    unsubscribers.push(unsub);
+  } catch(e){ console.warn('Realtime sync failed:', e); }
+}
+
+async function init(){
+  try {
+    showSplashLoading();
     attachFormHandlers();
     detectDevice();
     getDeviceFingerprint();
 
+    /* LOAD DATA FROM FIRESTORE FIRST */
+    await loadAllFromCloud();
+    await initCloudDefaults();
+    hideSplashLoading();
+
+    /* Attach overlay listeners */
     const ov = $('modalOverlay'); if(ov) ov.addEventListener('click', e => { if(e.target === ov) closeModal(); });
     const uov = $('userInfoModalOverlay'); if(uov) uov.addEventListener('click', e => { if(e.target === uov) closeUserInfo(); });
     const bov = $('banModalOverlay'); if(bov) bov.addEventListener('click', e => { if(e.target === bov) closeBanModal(); });
 
+    /* Handle ?ref= referral parameter */
     try {
       const params = new URLSearchParams(window.location.search);
       const ref = params.get('ref');
@@ -3457,46 +3037,48 @@ function init(){
 
     if(isMaintenance()){
       showMaintenanceBanner('auth');
-      S.set('session', null);
-      S.set('onlineUsers', {});
+      localStorage.removeItem('hf_session');
     }
 
-    const sessionId = S.get('session', null);
+    /* Auto-login from session */
+    const sessionId = localStorage.getItem('hf_session');
     if(sessionId){
       const u = findUser(x => x.id === sessionId);
       if(u){
-        if(isMaintenance()){
-          showMaintenanceBanner('auth');
-          S.set('session', null);
-        } else if(u.status === 'perm' || u.status === 'deactivated' || u.status === 'hold'){
-          showAccountStatusBanner(u, 'auth');
-          S.set('session', null);
-        } else {
-          currentUser = u; markOnline(); enterDashboard();
-        }
+        if(isMaintenance()){ showMaintenanceBanner('auth'); localStorage.removeItem('hf_session'); }
+        else if(u.status === 'perm' || u.status === 'deactivated' || u.status === 'hold'){ showAccountStatusBanner(u, 'auth'); localStorage.removeItem('hf_session'); }
+        else { currentUser = u; markOnline(); enterDashboard(); }
       }
     }
-    if(S.get('adminSession', false)){ adminLogged = true; enterAdmin(); }
 
+    /* Auto-login admin */
+    if(localStorage.getItem('hf_adminSession') === 'true'){ adminLogged = true; enterAdmin(); }
+
+    /* START REAL-TIME SYNC */
+    startRealtimeSync();
+
+    /* Periodic online heartbeat + refresh */
     setInterval(() => {
       if(!currentUser) return;
-      if(isMaintenance()){
-        logout();
-        showMaintenanceBanner('auth');
-        notify('Maintenance', 'Site is under maintenance. You have been logged out.');
-        return;
-      }
+      if(isMaintenance()){ logout(); showMaintenanceBanner('auth'); notify('Maintenance', 'Logged out.'); return; }
       markOnline();
       const tu = $('acctTotalUsers'); if(tu) tu.textContent = getUsers().length;
       const ou = $('acctOnlineUsers'); if(ou) ou.textContent = getOnlineCount();
       renderBanner();
-    }, 20000);
-  } catch(err){ console.error('Init error:', err); }
+    }, 30000);
+
+  } catch(err){
+    console.error('Init error:', err);
+    hideSplashLoading();
+  }
 }
-if(document.readyState === 'loading'){ document.addEventListener('DOMContentLoaded', init); } else { init(); }
+
+if(document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
+else init();
+
 setTimeout(() => { try { attachFormHandlers(); } catch(e){} }, 300);
 
-/* EXPORTS */
+/* EXPORTS (para magamit sa onclick attributes) */
 window.togglePassword = togglePassword;
 window.showLogin = showLogin;
 window.showSignup = showSignup;
